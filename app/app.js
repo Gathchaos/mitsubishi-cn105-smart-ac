@@ -1,0 +1,530 @@
+(() => {
+  const MIN_TEMP = 16.0;
+  const MAX_TEMP = 31.0;
+  const START_ANG = 135;
+  const SWEEP_ANG = 270;
+
+  let ws = null;
+  let liveConnected = false;
+  let draggingDial = false;
+  let customHost = localStorage.getItem('cn105_host') || '';
+
+  // Faithful default / local simulator state matching ESP32-S3 firmware JSON schema
+  let state = {
+    power: true,
+    mode: 'heat',
+    targetTempC: 22.0,
+    roomTempC: 21.4,
+    acInternalTempC: 21.8,
+    fan: 'auto',
+    vane: 'auto',
+    operating: true,
+    compressorFreqHz: 42,
+    cn105Connected: false,
+    simulationMode: true,
+    remoteTempActive: true,
+    remoteTempSource: 'Living Room',
+    activeSensorMac: 'A4:C1:38:4F:12:01',
+    diagnostics: {
+      fwVersion: '1.0.0',
+      uptimeSec: 120,
+      rxPackets: 184,
+      txPackets: 186,
+      wifiRssi: -54,
+      ip: 'Local Simulator',
+      apMode: false,
+      freeHeapKb: 268,
+      psramKb: 2048,
+      mqttConnected: false,
+      matterReady: true,
+      matterPairingCode: '3497-011-2332'
+    },
+    sensors: [
+      { mac: 'A4:C1:38:4F:12:01', alias: 'Living Room', temperatureC: 21.4, humidityPct: 46, batteryPct: 94, rssi: -58, ageSec: 3, simulated: true },
+      { mac: 'A4:C1:38:8B:77:02', alias: 'Kids Bedroom', temperatureC: 20.6, humidityPct: 51, batteryPct: 89, rssi: -67, ageSec: 5, simulated: true },
+      { mac: 'A4:C1:38:91:C3:03', alias: 'Master Bedroom', temperatureC: 21.1, humidityPct: 48, batteryPct: 97, rssi: -64, ageSec: 4, simulated: true }
+    ],
+    schedules: [
+      { id: 'morning_warm', label: 'Morning Warm-Up', enabled: true, hour: 7, minute: 15, daysMask: 31, power: true, mode: 'heat', targetTempC: 22.0 },
+      { id: 'kids_bath', label: 'Kids Evening Bath Pre-Warm', enabled: true, hour: 19, minute: 30, daysMask: 127, power: true, mode: 'heat', targetTempC: 23.0 },
+      { id: 'night_off', label: 'Night Sleep Eco Off', enabled: true, hour: 23, minute: 0, daysMask: 127, power: false, mode: 'heat', targetTempC: 21.0 }
+    ]
+  };
+
+  // --- SVG Circular Arc Helpers ---
+  function polarToCartesian(cx, cy, r, angleDeg) {
+    const rad = (angleDeg * Math.PI) / 180.0;
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  }
+
+  function describeArc(cx, cy, r, startAngle, sweepAngle) {
+    const start = polarToCartesian(cx, cy, r, startAngle);
+    const end = polarToCartesian(cx, cy, r, startAngle + Math.max(0.5, sweepAngle));
+    const largeArcFlag = sweepAngle > 180 ? '1' : '0';
+    return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+  }
+
+  function tempToAngle(temp) {
+    const clamped = Math.min(MAX_TEMP, Math.max(MIN_TEMP, temp));
+    const ratio = (clamped - MIN_TEMP) / (MAX_TEMP - MIN_TEMP);
+    return START_ANG + ratio * SWEEP_ANG;
+  }
+
+  function pointToTemp(clientX, clientY) {
+    const svg = document.getElementById('dialSvg');
+    const rect = svg.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let deg = (Math.atan2(clientY - cy, clientX - cx) * 180) / Math.PI;
+    if (deg < 0) deg += 360;
+    let rel = deg - START_ANG;
+    if (rel < 0) rel += 360;
+    if (rel > SWEEP_ANG) {
+      rel = rel > SWEEP_ANG + (360 - SWEEP_ANG) / 2 ? 0 : SWEEP_ANG;
+    }
+    const raw = MIN_TEMP + (rel / SWEEP_ANG) * (MAX_TEMP - MIN_TEMP);
+    return Math.round(raw * 2) / 2;
+  }
+
+  // --- Network / Command Dispatch ---
+  function getBaseHttpUrl() {
+    if (customHost) return `http://${customHost}`;
+    if (location.protocol.startsWith('http') && location.hostname && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+      return location.origin;
+    }
+    return '';
+  }
+
+  function connectWebSocket() {
+    if (ws) {
+      try { ws.close(); } catch (_) {}
+      ws = null;
+    }
+    const base = getBaseHttpUrl();
+    if (!base) {
+      liveConnected = false;
+      render();
+      return;
+    }
+    const wsUrl = base.replace(/^http/, 'ws') + '/ws';
+    try {
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        liveConnected = true;
+        render();
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const incoming = JSON.parse(ev.data);
+          state = { ...state, ...incoming };
+          render();
+        } catch (_) {}
+      };
+      ws.onclose = () => {
+        liveConnected = false;
+        render();
+        setTimeout(connectWebSocket, 4000);
+      };
+      ws.onerror = () => {
+        liveConnected = false;
+      };
+    } catch (_) {
+      liveConnected = false;
+      render();
+    }
+  }
+
+  function sendCommand(patch) {
+    // Optimistic local state update (<16ms UI response!)
+    Object.assign(state, patch);
+    if (patch.activeSensorMac !== undefined) {
+      if (patch.activeSensorMac === 'wall_panel') {
+        state.remoteTempActive = false;
+        state.remoteTempSource = 'wall_panel';
+        state.roomTempC = state.acInternalTempC;
+      } else {
+        const found = state.sensors.find((s) => s.mac === patch.activeSensorMac);
+        if (found) {
+          state.remoteTempActive = true;
+          state.remoteTempSource = found.alias;
+          state.roomTempC = found.temperatureC;
+        }
+      }
+    }
+    render();
+
+    if (liveConnected && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(patch));
+    } else {
+      const base = getBaseHttpUrl();
+      if (base) {
+        fetch(`${base}/api/control`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch)
+        }).catch(() => {});
+      }
+    }
+  }
+
+  // --- Render UI ---
+  function render() {
+    document.body.dataset.mode = state.mode;
+    document.body.dataset.power = String(state.power);
+
+    const dot = document.getElementById('connDot');
+    const statusTxt = document.getElementById('connStatusText');
+    const simBanner = document.getElementById('simBanner');
+    if (liveConnected) {
+      dot.classList.remove('sim');
+      statusTxt.textContent = state.cn105Connected
+        ? `Live CN105 · ${state.diagnostics?.ip || ''}`
+        : `ESP32 Bench Sim · ${state.diagnostics?.ip || ''}`;
+      simBanner.classList.add('hidden');
+    } else {
+      dot.classList.add('sim');
+      statusTxt.textContent = 'Interactive Simulator (ESP32-S3 Offline)';
+      simBanner.classList.remove('hidden');
+    }
+
+    document.getElementById('powerBtn').classList.toggle('active', !!state.power);
+    document.getElementById('targetTempDisplay').textContent = Number(state.targetTempC).toFixed(1);
+    document.getElementById('wallInternalTemp').textContent = `${Number(state.acInternalTempC).toFixed(1)}°C`;
+
+    const srcName = state.remoteTempActive ? state.remoteTempSource : 'Wall Panel (PAC-YT52CRA)';
+    document.getElementById('activeSensorText').textContent = `Room (${srcName}) · ${Number(state.roomTempC).toFixed(1)}°C`;
+
+    const modeMap = { heat: 'HEATING', cool: 'COOLING', dry: 'DRY DEHUMIDIFY', fan_only: 'FAN ONLY', auto: 'AUTO CLIMATE' };
+    document.getElementById('dialModeLabel').textContent = state.power ? (modeMap[state.mode] || 'CLIMATE') : 'STANDBY OFF';
+
+    document.getElementById('compressorBadge').textContent = !state.power
+      ? 'System Off · Wall LED Off'
+      : state.operating
+        ? `Compressor ${state.compressorFreqHz} Hz · Active`
+        : 'Target Reached · Fan Circulating';
+
+    // Update SVG Dial geometry
+    document.getElementById('dialTrackPath').setAttribute('d', describeArc(130, 130, 102, START_ANG, SWEEP_ANG));
+    const tAng = tempToAngle(state.targetTempC);
+    document.getElementById('dialProgressPath').setAttribute('d', describeArc(130, 130, 102, START_ANG, tAng - START_ANG));
+    const thumbPt = polarToCartesian(130, 130, 102, tAng);
+    const thumb = document.getElementById('dialThumb');
+    thumb.setAttribute('cx', thumbPt.x.toFixed(2));
+    thumb.setAttribute('cy', thumbPt.y.toFixed(2));
+
+    const rAng = tempToAngle(state.roomTempC);
+    const roomPt = polarToCartesian(130, 130, 102, rAng);
+    const rTick = document.getElementById('dialRoomTick');
+    rTick.setAttribute('cx', roomPt.x.toFixed(2));
+    rTick.setAttribute('cy', roomPt.y.toFixed(2));
+
+    // Pills & Chips
+    document.querySelectorAll('#modeGrid .mode-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === state.mode);
+    });
+    document.querySelectorAll('#fanGrid .chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.fan === String(state.fan));
+    });
+    document.querySelectorAll('#vaneGrid .chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.vane === String(state.vane));
+    });
+
+    renderSensors();
+    renderSchedules();
+    renderDiagnostics();
+  }
+
+  function renderSensors() {
+    const list = document.getElementById('sensorList');
+    const wallSelected = !state.remoteTempActive || state.activeSensorMac === 'wall_panel';
+    let html = `
+      <div class="sensor-item ${wallSelected ? 'selected' : ''}">
+        <div class="sensor-meta">
+          <h3>Wall Remote (PAC-YT52CRA)</h3>
+          <p>Wired 2-Wire MA Bus · Built-in NTC Thermistor</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div class="sensor-temp-big">${Number(state.acInternalTempC).toFixed(1)}°C</div>
+          <button class="${wallSelected ? 'accent-btn' : 'mini-btn'}" data-select-mac="wall_panel">
+            ${wallSelected ? 'Active' : 'Use'}
+          </button>
+        </div>
+      </div>`;
+
+    (state.sensors || []).forEach((s) => {
+      const sel = state.remoteTempActive && state.activeSensorMac === s.mac;
+      html += `
+        <div class="sensor-item ${sel ? 'selected' : ''}">
+          <div class="sensor-meta">
+            <h3>${s.alias}</h3>
+            <p>BLE ${s.mac} · 💧 ${Number(s.humidityPct).toFixed(0)}% · 🔋 ${s.batteryPct}%</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="sensor-temp-big">${Number(s.temperatureC).toFixed(1)}°C</div>
+            <button class="mini-btn" data-rename-mac="${s.mac}" data-alias="${s.alias}">✎</button>
+            <button class="${sel ? 'accent-btn' : 'mini-btn'}" data-select-mac="${s.mac}">
+              ${sel ? 'Active' : 'Use'}
+            </button>
+          </div>
+        </div>`;
+    });
+    list.innerHTML = html;
+
+    list.querySelectorAll('[data-select-mac]').forEach((btn) => {
+      btn.onclick = () => sendCommand({ activeSensorMac: btn.dataset.selectMac });
+    });
+    list.querySelectorAll('[data-rename-mac]').forEach((btn) => {
+      btn.onclick = () => {
+        const next = prompt('Rename room thermometer:', btn.dataset.alias);
+        if (!next) return;
+        const target = state.sensors.find((x) => x.mac === btn.dataset.renameMac);
+        if (target) target.alias = next;
+        if (state.activeSensorMac === btn.dataset.renameMac) state.remoteTempSource = next;
+        render();
+        const base = getBaseHttpUrl();
+        if (base) {
+          fetch(`${base}/api/sensors/alias`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mac: btn.dataset.renameMac, alias: next })
+          }).catch(() => {});
+        }
+      };
+    });
+  }
+
+  function renderSchedules() {
+    const list = document.getElementById('scheduleList');
+    list.innerHTML = (state.schedules || []).map((r, idx) => {
+      const hh = String(r.hour).padStart(2, '0');
+      const mm = String(r.minute).padStart(2, '0');
+      const summary = r.power ? `ON · ${r.mode.toUpperCase()} · ${Number(r.targetTempC).toFixed(1)}°C` : 'Turn AC OFF';
+      return `
+        <div class="schedule-item">
+          <div class="schedule-meta">
+            <h3>${hh}:${mm} — ${r.label}</h3>
+            <p>${summary}</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="${r.enabled ? 'accent-btn' : 'mini-btn'}" data-tog-sched="${idx}">
+              ${r.enabled ? 'Enabled' : 'Paused'}
+            </button>
+            <button class="mini-btn" data-del-sched="${idx}">✕</button>
+          </div>
+        </div>`;
+    }).join('');
+
+    list.querySelectorAll('[data-tog-sched]').forEach((b) => {
+      b.onclick = () => {
+        const i = Number(b.dataset.togSched);
+        state.schedules[i].enabled = !state.schedules[i].enabled;
+        pushSchedules();
+      };
+    });
+    list.querySelectorAll('[data-del-sched]').forEach((b) => {
+      b.onclick = () => {
+        state.schedules.splice(Number(b.dataset.delSched), 1);
+        pushSchedules();
+      };
+    });
+  }
+
+  function pushSchedules() {
+    render();
+    const base = getBaseHttpUrl();
+    if (base) {
+      fetch(`${base}/api/schedules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ schedules: state.schedules })
+      }).catch(() => {});
+    }
+  }
+
+  function renderDiagnostics() {
+    const d = state.diagnostics || {};
+    document.getElementById('matterCodeText').textContent = d.matterPairingCode || '3497-011-2332';
+    const items = [
+      ['CN105 Link', state.cn105Connected ? 'Connected (2400 8E1)' : 'Simulated AC Mode'],
+      ['CN105 Packets', `RX ${d.rxPackets ?? 0} / TX ${d.txPackets ?? 0}`],
+      ['MCU Memory', `${d.freeHeapKb ?? 268} KB Heap · ${d.psramKb ?? 2048} KB PSRAM`],
+      ['Wi-Fi / IP', `${d.ip || 'Local'} (${d.wifiRssi ?? -54} dBm)`],
+      ['Home Assistant MQTT', d.mqttConnected ? 'Online (Auto-Discovered)' : 'Standby'],
+      ['Firmware Version', `v${d.fwVersion || '1.0.0'} (OTA Ready)`]
+    ];
+    document.getElementById('diagGrid').innerHTML = items
+      .map(([k, v]) => `<div class="diag-box"><span>${k}</span><strong>${v}</strong></div>`)
+      .join('');
+  }
+
+  // --- Wire Up UI Interactions ---
+  document.getElementById('powerBtn').onclick = () => sendCommand({ power: !state.power });
+  document.getElementById('tempMinusBtn').onclick = () =>
+    sendCommand({ targetTempC: Math.max(MIN_TEMP, state.targetTempC - 0.5) });
+  document.getElementById('tempPlusBtn').onclick = () =>
+    sendCommand({ targetTempC: Math.min(MAX_TEMP, state.targetTempC + 0.5) });
+
+  document.getElementById('activeSensorBadge').onclick = () => switchTab('tab-rooms');
+
+  const dialWrap = document.getElementById('dialWrap');
+  dialWrap.addEventListener('pointerdown', (e) => {
+    draggingDial = true;
+    dialWrap.setPointerCapture(e.pointerId);
+    state.targetTempC = pointToTemp(e.clientX, e.clientY);
+    render();
+  });
+  dialWrap.addEventListener('pointermove', (e) => {
+    if (!draggingDial) return;
+    state.targetTempC = pointToTemp(e.clientX, e.clientY);
+    render();
+  });
+  dialWrap.addEventListener('pointerup', () => {
+    if (!draggingDial) return;
+    draggingDial = false;
+    sendCommand({ targetTempC: state.targetTempC });
+  });
+
+  document.querySelectorAll('#modeGrid .mode-pill').forEach((btn) => {
+    btn.onclick = () => sendCommand({ power: true, mode: btn.dataset.mode });
+  });
+  document.querySelectorAll('#fanGrid .chip').forEach((btn) => {
+    btn.onclick = () => sendCommand({ fan: btn.dataset.fan });
+  });
+  document.querySelectorAll('#vaneGrid .chip').forEach((btn) => {
+    btn.onclick = () => sendCommand({ vane: btn.dataset.vane });
+  });
+
+  function switchTab(tabId) {
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === tabId));
+    document.querySelectorAll('.bottom-nav .nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabId));
+  }
+  document.querySelectorAll('.bottom-nav .nav-item').forEach((btn) => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+  });
+
+  // Virtual PAC-YT52CRA wall panel test buttons (proves 2-way sync UX!)
+  document.getElementById('simWallPwr').onclick = () => sendCommand({ power: !state.power });
+  document.getElementById('simWallDown').onclick = () =>
+    sendCommand({ targetTempC: Math.max(MIN_TEMP, state.targetTempC - 1.0) });
+  document.getElementById('simWallUp').onclick = () =>
+    sendCommand({ targetTempC: Math.min(MAX_TEMP, state.targetTempC + 1.0) });
+
+  document.getElementById('addScheduleBtn').onclick = () => {
+    const label = prompt('Schedule name:', 'Afternoon Cool');
+    if (!label) return;
+    const timeStr = prompt('Time (HH:MM, 24h):', '16:30') || '16:30';
+    const [hh, mm] = timeStr.split(':').map((x) => parseInt(x, 10) || 0);
+    const temp = parseFloat(prompt('Target temperature (°C):', '22.5') || '22.5');
+    state.schedules.push({
+      id: 'sched_' + Date.now(),
+      label,
+      enabled: true,
+      hour: Math.min(23, Math.max(0, hh)),
+      minute: Math.min(59, Math.max(0, mm)),
+      daysMask: 127,
+      power: true,
+      mode: state.mode,
+      targetTempC: Math.min(MAX_TEMP, Math.max(MIN_TEMP, temp))
+    });
+    pushSchedules();
+  };
+
+  const hostInput = document.getElementById('deviceHostInput');
+  hostInput.value = customHost;
+  document.getElementById('connectHostBtn').onclick = () => {
+    customHost = hostInput.value.trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+    localStorage.setItem('cn105_host', customHost);
+    connectWebSocket();
+  };
+
+  document.getElementById('saveMqttBtn').onclick = () => {
+    const payload = {
+      mqtt: {
+        enabled: document.getElementById('mqttEnableChk').checked,
+        host: document.getElementById('mqttHostInput').value.trim(),
+        port: 1883,
+        user: document.getElementById('mqttUserInput').value.trim(),
+        password: document.getElementById('mqttPassInput').value
+      }
+    };
+    const base = getBaseHttpUrl();
+    if (base) {
+      fetch(`${base}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(() => alert('MQTT settings saved to ESP32-S3!')).catch(() => alert('Could not reach ESP32-S3.'));
+    } else {
+      alert('Saved in preview! Connect to ESP32-S3 IP above to push to hardware.');
+    }
+  };
+
+  document.getElementById('otaUploadBtn').onclick = () => {
+    const file = document.getElementById('otaFileInput').files[0];
+    const statusEl = document.getElementById('otaStatusText');
+    if (!file) {
+      statusEl.textContent = 'Select a compiled firmware.bin file first.';
+      return;
+    }
+    const base = getBaseHttpUrl();
+    if (!base) {
+      statusEl.textContent = 'Enter your ESP32-S3 IP/hostname above to upload OTA over Wi-Fi.';
+      return;
+    }
+    const wrap = document.getElementById('otaProgressWrap');
+    const fill = document.getElementById('otaProgressFill');
+    wrap.classList.remove('hidden');
+    const form = new FormData();
+    form.append('update', file, file.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${base}/api/ota`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) {
+        const pct = Math.round((e.loaded / e.total) * 100);
+        fill.style.width = `${pct}%`;
+        statusEl.textContent = `Uploading OTA firmware… ${pct}%`;
+      }
+    };
+    xhr.onload = () => {
+      statusEl.textContent = xhr.status === 200
+        ? 'OTA complete! ESP32-S3 is rebooting into new firmware…'
+        : `OTA error (${xhr.status})`;
+    };
+    xhr.onerror = () => { statusEl.textContent = 'Network error during OTA upload.'; };
+    xhr.send(form);
+  };
+
+  // Local physics simulation tick when testing offline without ESP32 attached
+  setInterval(() => {
+    if (liveConnected) return;
+    state.diagnostics.uptimeSec += 1;
+    if (!state.power) {
+      state.operating = false;
+      state.compressorFreqHz = 0;
+    } else {
+      const diff = state.targetTempC - state.roomTempC;
+      if (state.mode === 'heat') {
+        state.operating = diff > 0.15;
+        state.compressorFreqHz = state.operating ? Math.min(76, Math.max(24, Math.round(28 + diff * 18))) : 0;
+        if (state.operating) state.roomTempC = +(state.roomTempC + 0.03).toFixed(2);
+      } else if (state.mode === 'cool' || state.mode === 'dry') {
+        state.operating = diff < -0.15;
+        state.compressorFreqHz = state.operating ? Math.min(76, Math.max(24, Math.round(28 - diff * 18))) : 0;
+        if (state.operating) state.roomTempC = +(state.roomTempC - 0.03).toFixed(2);
+      } else {
+        state.operating = Math.abs(diff) > 0.2;
+        state.compressorFreqHz = state.operating ? 38 : 0;
+      }
+      state.diagnostics.rxPackets += 1;
+      state.diagnostics.txPackets += 1;
+    }
+    render();
+  }, 1500);
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  render();
+  connectWebSocket();
+})();

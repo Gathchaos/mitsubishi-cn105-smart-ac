@@ -1,0 +1,18 @@
+{
+  "name": "Mitsubishi Smart AC",
+  "short_name": "Smart AC",
+  "description": "Local CN105 ESP32-S3 Climate Controller with BLE Room Sensors",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b101b",
+  "theme_color": "#0b101b",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

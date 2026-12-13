@@ -1,0 +1,19 @@
+# KiCad temporary & backup files
+*-backups/
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*.lck
+~*.lck
+fp-info-cache
+
+# PlatformIO / ESP-IDF build artifacts
+.pio/
+.vscode/.browse.c_cpp.db*
+firmware/.pio/
+firmware/build/
+
+# Python & OS clutter
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

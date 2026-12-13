@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b101b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Mitsubishi CN105 Smart AC</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-mode="heat" data-power="true">
+  <div class="app-shell">
+    <!-- Top Status Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-dot" id="connDot"></div>
+        <div>
+          <h1>Home Climate</h1>
+          <p class="subtitle" id="connStatusText">Connecting to CN105 ESP32-S3…</p>
+        </div>
+      </div>
+      <button class="power-btn active" id="powerBtn" aria-label="Toggle AC Power">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M12 2v10" />
+          <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+        </svg>
+      </button>
+    </header>
+
+    <!-- Bench / Wall-Panel Sync Simulator Banner (shown automatically when testing offline) -->
+    <div class="sim-banner" id="simBanner">
+      <div class="sim-banner-left">
+        <span class="badge-pill">SIMULATOR</span>
+        <span>Testing without ESP32 hardware — try pressing virtual wall-panel buttons:</span>
+      </div>
+      <div class="sim-wall-btns">
+        <button class="mini-btn" id="simWallPwr">Wall ON/OFF</button>
+        <button class="mini-btn" id="simWallDown">Wall ▼</button>
+        <button class="mini-btn" id="simWallUp">Wall ▲</button>
+      </div>
+    </div>
+
+    <!-- TAB 1: CLIMATE CONTROL -->
+    <main class="tab-panel active" id="tab-climate">
+      <section class="dial-card">
+        <div class="sensor-pill" id="activeSensorBadge">
+          <span class="sensor-icon">📡</span>
+          <span id="activeSensorText">Room: Living Room · 21.4°C</span>
+        </div>
+
+        <div class="dial-wrap" id="dialWrap">
+          <svg class="dial-svg" id="dialSvg" viewBox="0 0 260 260">
+            <defs>
+              <linearGradient id="heatGrad" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stop-color="#f97316" />
+                <stop offset="100%" stop-color="#fbbf24" />
+              </linearGradient>
+              <linearGradient id="coolGrad" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stop-color="#0284c7" />
+                <stop offset="100%" stop-color="#38bdf8" />
+              </linearGradient>
+              <linearGradient id="dryGrad" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stop-color="#6366f1" />
+                <stop offset="100%" stop-color="#a855f7" />
+              </linearGradient>
+              <linearGradient id="autoGrad" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#38bdf8" />
+              </linearGradient>
+            </defs>
+            <path class="dial-track" id="dialTrackPath" />
+            <path class="dial-progress" id="dialProgressPath" />
+            <circle class="dial-RoomTick" id="dialRoomTick" r="4" cx="130" cy="30" />
+            <circle class="dial-thumb" id="dialThumb" r="11" cx="130" cy="30" />
+          </svg>
+
+          <div class="dial-center">
+            <span class="dial-mode-label" id="dialModeLabel">HEATING</span>
+            <div class="dial-temp-row">
+              <span class="dial-temp" id="targetTempDisplay">22.0</span>
+              <span class="dial-unit">°C</span>
+            </div>
+            <span class="dial-op-state" id="compressorBadge">Compressor 42 Hz · Active</span>
+          </div>
+        </div>
+
+        <div class="stepper-row">
+          <button class="step-btn" id="tempMinusBtn" aria-label="Decrease temperature">− 0.5°</button>
+          <div class="wall-temp-note">
+            <span>Wall Panel (`PAC-YT52CRA`)</span>
+            <strong id="wallInternalTemp">21.5°C</strong>
+          </div>
+          <button class="step-btn" id="tempPlusBtn" aria-label="Increase temperature">+ 0.5°</button>
+        </div>
+      </section>
+
+      <!-- Operating Mode Grid -->
+      <section class="control-card">
+        <h2>Mode</h2>
+        <div class="pill-grid modes-grid" id="modeGrid">
+          <button class="mode-pill active" data-mode="heat"><span>☀️</span>Heat</button>
+          <button class="mode-pill" data-mode="cool"><span>❄️</span>Cool</button>
+          <button class="mode-pill" data-mode="dry"><span>💧</span>Dry</button>
+          <button class="mode-pill" data-mode="fan_only"><span>🌀</span>Fan</button>
+          <button class="mode-pill" data-mode="auto"><span>🔄</span>Auto</button>
+        </div>
+      </section>
+
+      <!-- Fan & Vane Controls -->
+      <div class="two-col">
+        <section class="control-card">
+          <h2>Fan Speed</h2>
+          <div class="chip-row" id="fanGrid">
+            <button class="chip active" data-fan="auto">Auto</button>
+            <button class="chip" data-fan="quiet">Quiet</button>
+            <button class="chip" data-fan="1">1</button>
+            <button class="chip" data-fan="2">2</button>
+            <button class="chip" data-fan="3">3</button>
+            <button class="chip" data-fan="4">4</button>
+          </div>
+        </section>
+
+        <section class="control-card">
+          <h2>Vane / Louver</h2>
+          <div class="chip-row" id="vaneGrid">
+            <button class="chip active" data-vane="auto">Auto</button>
+            <button class="chip" data-vane="1">1</button>
+            <button class="chip" data-vane="2">2</button>
+            <button class="chip" data-vane="3">3</button>
+            <button class="chip" data-vane="4">4</button>
+            <button class="chip" data-vane="5">5</button>
+            <button class="chip" data-vane="swing">Swing</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- TAB 2: WIRELESS BLE ROOM SENSORS -->
+    <main class="tab-panel" id="tab-rooms">
+      <section class="control-card">
+        <div class="card-header-flex">
+          <div>
+            <h2>Active Temperature Reference</h2>
+            <p class="muted">Choose which room drives the Mitsubishi indoor unit via `CN105`.</p>
+          </div>
+        </div>
+        <div class="sensor-list" id="sensorList"></div>
+      </section>
+    </main>
+
+    <!-- TAB 3: SMART SCHEDULES -->
+    <main class="tab-panel" id="tab-schedules">
+      <section class="control-card">
+        <div class="card-header-flex">
+          <div>
+            <h2>Daily Automation Schedules</h2>
+            <p class="muted">Runs locally on the ESP32-S3 chip (Madrid CET/CEST) even if internet is down.</p>
+          </div>
+          <button class="accent-btn" id="addScheduleBtn">+ Add</button>
+        </div>
+        <div class="schedule-list" id="scheduleList"></div>
+      </section>
+    </main>
+
+    <!-- TAB 4: SMART HOME, DIAGNOSTICS & WIRELESS OTA -->
+    <main class="tab-panel" id="tab-system">
+      <section class="control-card">
+        <h2>ESP32-S3 Board Connection</h2>
+        <div class="form-row">
+          <input type="text" id="deviceHostInput" placeholder="mitsubishi-ac.local or 192.168.1.50" />
+          <button class="accent-btn" id="connectHostBtn">Connect</button>
+        </div>
+        <p class="muted small">Leave empty when opening directly from `http://mitsubishi-ac.local`.</p>
+      </section>
+
+      <div class="two-col">
+        <section class="control-card">
+          <h2>Apple Home & Google Home (Matter)</h2>
+          <p class="muted small">Simultaneous Matter-over-Wi-Fi endpoint runs alongside this Web App.</p>
+          <div class="matter-box">
+            <span class="matter-badge">MATTER READY</span>
+            <code id="matterCodeText">3497-011-2332</code>
+          </div>
+        </section>
+
+        <section class="control-card">
+          <h2>Home Assistant (MQTT Auto-Discovery)</h2>
+          <div class="stack-inputs">
+            <label class="toggle-line">
+              <input type="checkbox" id="mqttEnableChk" />
+              <span>Enable MQTT Bridge</span>
+            </label>
+            <input type="text" id="mqttHostInput" placeholder="Broker IP (e.g. 192.168.1.10)" />
+            <div class="form-row">
+              <input type="text" id="mqttUserInput" placeholder="Username" />
+              <input type="password" id="mqttPassInput" placeholder="Password" />
+            </div>
+            <button class="mini-btn" id="saveMqttBtn">Save MQTT Settings</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="control-card">
+        <h2>Wireless OTA Firmware Update</h2>
+        <p class="muted small">Upload compiled `.bin` over Wi-Fi — never lift the bathroom false ceiling tile again.</p>
+        <div class="form-row">
+          <input type="file" id="otaFileInput" accept=".bin" />
+          <button class="accent-btn" id="otaUploadBtn">Flash OTA</button>
+        </div>
+        <div class="progress-bar hidden" id="otaProgressWrap">
+          <div class="progress-fill" id="otaProgressFill"></div>
+        </div>
+        <p class="muted small" id="otaStatusText"></p>
+      </section>
+
+      <section class="control-card">
+        <h2>Live `CN105` & PCB Diagnostics</h2>
+        <div class="diag-grid" id="diagGrid"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-tab="tab-climate">
+        <span>🌡️</span><small>Climate</small>
+      </button>
+      <button class="nav-item" data-tab="tab-rooms">
+        <span>📡</span><small>Rooms</small>
+      </button>
+      <button class="nav-item" data-tab="tab-schedules">
+        <span>🕒</span><small>Schedules</small>
+      </button>
+      <button class="nav-item" data-tab="tab-system">
+        <span>⚙️</span><small>System</small>
+      </button>
+    </nav>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
