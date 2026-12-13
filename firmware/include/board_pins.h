@@ -1,9 +1,26 @@
 #pragma once
 #include <Arduino.h>
 
+#ifdef BOARD_XIAO_ESP32S3
+// =============================================================================
+// Exact Pinout Matching hardware/mitsubishi-cn105-xiao/ (Seeed XIAO ESP32S3)
+// =============================================================================
+static constexpr int PIN_CN105_TX   = 43;  // XIAO D6 (TX) -> Q2 (2N7002) -> J2 Pin 5 (AC RX)
+static constexpr int PIN_CN105_RX   = 44;  // XIAO D7 (RX) <- Q1 (2N7002) <- J2 Pin 4 (AC TX)
+static constexpr uint32_t CN105_BAUD = 2400;
+
+static constexpr int PIN_LED_WIFI   = 21;  // XIAO built-in user LED (GPIO21)
+static constexpr int PIN_LED_CN105  = 1;   // XIAO D0 (optional activity LED)
+static constexpr int PIN_BTN_BOOT   = 0;   // XIAO onboard BOOT button
+
+// V2 Room-Damper / Zoning Expansion Header (J3: +3V3, GND, D4/D5/D3)
+static constexpr int PIN_EXP_SDA_TX = 5;   // XIAO D4 (GPIO5 / I2C SDA) -> J3 Pin 3
+static constexpr int PIN_EXP_SCL_RX = 6;   // XIAO D5 (GPIO6 / I2C SCL) -> J3 Pin 4
+static constexpr int PIN_EXP_DIR    = 4;   // XIAO D3 (GPIO4 / RS485 DIR) -> J3 Pin 5
+#else
 // =============================================================================
 // Exact Pinout Matching hardware/mitsubishi-cn105/mitsubishi-cn105.kicad_sch
-// MCU: U1 = ESP32-S3-WROOM-1-N8R2
+// MCU: U1 = ESP32-S3-WROOM-1-N16R8
 // =============================================================================
 
 // UART1 -> Q1/Q2 BSS138 5V <-> 3.3V Level Shifter -> J2 (Mitsubishi CN105)
@@ -25,6 +42,7 @@ static constexpr int PIN_BTN_BOOT   = 0;   // U1 Pin 27 (IO0)
 static constexpr int PIN_EXP_SDA_TX = 21;  // U1 Pin 23 (IO21) -> J3 Pin 3
 static constexpr int PIN_EXP_SCL_RX = 47;  // U1 Pin 24 (IO47) -> J3 Pin 4
 static constexpr int PIN_EXP_DIR    = 48;  // U1 Pin 25 (IO48) -> J3 Pin 5
+#endif
 
 // Firmware metadata
 static constexpr const char* FW_VERSION = "1.1.0";
