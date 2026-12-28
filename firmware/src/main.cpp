@@ -15,6 +15,7 @@
 #include "cn105_protocol.h"
 #include "ble_room_sensors.h"
 #include "smart_home_bridge.h"
+#include "grille_zone_bus.h"
 
 // -----------------------------------------------------------------------------
 // Threading model
@@ -46,6 +47,7 @@ struct PendingRequest {
 static MitsubishiCN105 g_ac;
 static BleRoomSensorManager g_bleRooms;
 static SmartHomeBridge g_smartHome;
+static GrilleZoneBus g_zoneBus;
 static AsyncWebServer g_server(80);
 static AsyncWebSocket g_ws("/ws");
 static std::vector<ScheduleRule> g_schedules;
@@ -148,6 +150,22 @@ static String buildFullStateJson() {
         o["power"] = r.power;
         o["mode"] = r.mode;
         o["targetTempC"] = r.targetTempC;
+    }
+
+    doc["airflowGuardActive"] = g_zoneBus.airflowGuardActive();
+    JsonArray zArr = doc["zones"].to<JsonArray>();
+    for (const auto& z : g_zoneBus.zones()) {
+        JsonObject o = zArr.add<JsonObject>();
+        o["id"] = z.id;
+        o["code"] = z.code;
+        o["name"] = z.name;
+        o["requestedPct"] = z.requestedPct;
+        o["effectivePct"] = z.effectivePct;
+        o["actualPct"] = z.actualPct;
+        o["online"] = z.online;
+        o["moving"] = z.moving;
+        o["jammed"] = z.jammed;
+        o["peakCurrentMa"] = z.peakCurrentMa;
     }
 
     String out;
@@ -320,6 +338,20 @@ static void applyControlJson(JsonVariantConst root) {
     if (!root["activeSensorMac"].isNull()) {
         g_bleRooms.setActiveSensorMac(root["activeSensorMac"].as<String>());
         syncRemoteTemperature();
+    }
+
+    if (!root["zoneId"].isNull() && !root["openPct"].isNull()) {
+        g_zoneBus.setZoneRequestedPct(root["zoneId"].as<uint8_t>(), root["openPct"].as<int>());
+    }
+    if (root["zones"].is<JsonArrayConst>()) {
+        for (JsonObjectConst zo : root["zones"].as<JsonArrayConst>()) {
+            if (!zo["id"].isNull() && !zo["openPct"].isNull()) {
+                g_zoneBus.setZoneRequestedPct(zo["id"].as<uint8_t>(), zo["openPct"].as<int>());
+            }
+        }
+    }
+    if (!root["clearJamZoneId"].isNull()) {
+        g_zoneBus.clearZoneJam(root["clearJamZoneId"].as<uint8_t>());
     }
 }
 
@@ -537,6 +569,7 @@ void setup() {
 
     loadSchedules();
     g_ac.begin(Serial1, PIN_CN105_RX, PIN_CN105_TX, PIN_LED_CN105);
+    g_zoneBus.begin(Serial2, PIN_EXP_SCL_RX, PIN_EXP_SDA_TX, PIN_EXP_DIR);
     g_bleRooms.begin();
     setupWifi();
     g_smartHome.begin(&g_ac, []() { broadcastState(); });
@@ -553,6 +586,7 @@ void loop() {
     }
 
     g_ac.loop();
+    g_zoneBus.loop(g_ac.state().power, g_ac.state().simulationMode);
     g_bleRooms.loop();
     wifiLoop();
     g_smartHome.loop();

@@ -1,49 +1,47 @@
-# `Seeed XIAO ESP32S3` Carrier PCB (`v1.2.2`) — Economic PCBA & Hand-Soldering Guide
+# `Seeed XIAO ESP32S3` Master Carrier PCB (`v1.3`) — CN105 + Dual-Trunk RS-485 Hub
 
-This `46 × 38 mm` 2-layer carrier PCB uses **100% JLCPCB Basic SMD parts (\$0.00 extended-part fees)** so you can order **5 assembled boards via Economic PCBA for ~\$16** (down from \$95!).
+This `58 × 54 mm` 2-layer ceiling master PCB controls your **Mitsubishi Electric** ducted indoor unit via **`CN105`** *and* integrates the **RS-485 transceiver + TVS protection + dual 4-pin screw terminals (`TRUNK R` & `TRUNK L`)** to drive all 6 motorized room grilles (`R1, LR, R4, KT, R3, R2`) from a single box in the false ceiling!
 
 ---
 
 ## 1. JLCPCB Upload Files (`production/`)
-- **Gerbers:** `mitsubishi-cn105-xiao-gerbers-jlcpcb.zip` (`2 Layers`, `46 × 38 mm`, `1.6 mm`, **`LeadFree HASL`**)
-- **PCB Assembly:** **ON** → **Economic** → **Top Side** → **Qty 5** (same ~\$16 price as Qty 2!)
-- **BOM:** `mitsubishi-cn105-xiao-jlcpcb-bom.csv` (**7 rows, 13 SMD parts, 100% JLCPCB Basic**)
-- **CPL:** `mitsubishi-cn105-xiao-jlcpcb-cpl.csv` (origin-aligned 1:1 with Gerbers; `D1`, `D4`, `Q1`, `Q2` rotations verified on JLCPCB 3D preview)
+- **Gerbers:** `mitsubishi-cn105-xiao-gerbers-jlcpcb.zip` (`2 Layers`, `58 × 54 mm`, `1.6 mm`, **`LeadFree HASL`**)
+- **PCB Assembly:** **ON** → **Economic** → **Top Side** → **Qty 5**
+- **BOM:** `mitsubishi-cn105-xiao-jlcpcb-bom.csv` (**10 rows: 9 JLCPCB Basic reels (`SP3485EN` `C8963` is Basic!) + only 1 Extended reel (`SM712` `C404012` RS-485 TVS)**, ~\$19–\$20 total for 5 assembled boards!)
+- **CPL:** `mitsubishi-cn105-xiao-jlcpcb-cpl.csv` (origin-aligned 1:1 with Gerbers)
 
 ---
 
-## 2. Four Easy Through-Hole Parts to Hand-Solder (~€13–€18 total)
-All four use big, beginner-friendly `2.54 mm` / `2.00 mm` through-hole pins:
+## 2. Through-Hole Parts to Hand-Solder on Master `v1.3`
 
 | Ref | Part to Buy | Qty | Notes |
 | :---: | :--- | :---: | :--- |
-| **`J1, J4`** | `2×` `1×7` `2.54 mm` **female** pin headers + **`Seeed Studio XIAO ESP32S3`** (e.g. Amazon ASIN `B0BYSB66S5`, ~€8–€9) | 1 set | Solder the male pins included in the XIAO box to the XIAO, solder the two **female** `1×7` headers onto `J1`/`J4`, click on the external stick-on U.FL antenna, and plug the XIAO in with **USB-C facing the top edge (`XIAO ESP32S3` label)**! |
-| **`U2`** | **`RECOM R-78E5.0-1.0`** (or `R-78E5.0-0.5` / any 3-pin `7805`-pinout 12 V → 5 V switching buck, ~€2–€3) | 1 | Pin 1 (square pad, top) = `+12 V IN`, Pin 2 (middle) = `GND`, Pin 3 (bottom) = `+5 V OUT`. |
-| **`J2`** | **`JST B5B-PH-K-S`** (`5-pin` `2.00 mm` **JST-PH** vertical PCB header) + **`CN105` 5-wire cable** (~€2–€4) | 1 | **Important:** The PCB footprint on `J2` is **JST-PH (`B5B-PH-K`)**, while the Mitsubishi AC indoor unit's `CN105` socket is **JST-PA (`PAP-05V-S`)**. Do **not** solder a `B05B-PASK` onto `J2` (different housing key) and make sure your `CN105` cable has **all 5 wires** populated (many cheap pre-made cables omit Pin 1 `+12 V`!). |
-| **`J3`** | `1×5` `2.54 mm` male or female pin header (~€0.10) | 1 | Optional **v2 motorized room-grille expansion bus** (`1:+3.3V, 2:GND, 3:D4/GPIO5, 4:D5/GPIO6, 5:D3/GPIO4`). |
+| **`J1, J4`** | `2×` `1×7` `2.54 mm` **female** pin headers + **`Seeed Studio XIAO ESP32S3`** (Amazon ASIN `B0BYSB66S5`, ~€8–€9) | 1 set | Click on the external U.FL antenna first, then plug the XIAO in with **USB-C facing the top edge (`XIAO ESP32S3` label)**. |
+| **`U2`** | **`RECOM R-78E5.0-1.0`** (`7805`-pinout 12 V → 5 V 1 A switching buck, ~€2–€3) | 1 | Automatically OR-powered from **either** `CN105` Pin 1 (`+12 V`) **or** your `12 V` Grille PSU (`J6`), with dual Schottky isolation (`D2, D3`) so neither rail can ever back-feed the other! |
+| **`J2`** | **`JST B5B-PH-K-S`** (`5-pin` `2.00 mm` **JST-PH** PCB header) + **`CN105` 5-wire cable (`JST PAP-05V-S` on AC end)** | 1 | Check Pin 1 (`+12 V`) polarity with a multimeter before plugging into `J2` (see Section 3 below!). |
+| **`J6`** | `2-pin` `3.50 mm` PCB screw terminal (`KF350-2P` / `PT-1.5-2-3.5-H`) + **`12 V DC ≥ 2 A` power supply** | 1 | Plugs into your false-ceiling 230 V outlet to power the 6 room grille servos (`Pin 1 = +12V, Pin 2 = GND`). Optional in Phase 1 before grilles are wired! |
+| **`J3, J5`** | `2×` `4-pin` `3.50 mm` PCB screw terminals (`KF350-4P` / `PT-1.5-4-3.5-H`) | 2 | **`J3` (`TRUNK R`):** 4-wire cable (`+12V, GND, A, B`) to `R1 → LR`. **`J5` (`TRUNK L`):** 4-wire cable (`+12V, GND, A, B`) to `R4 → KT → R3 → R2`. |
+| **`JP1`** | *(Optional)* `1×2` `2.54 mm` jumper header | 1 | Leave **OPEN** in the ceiling (since `120 Ω` termination is enabled at the two ends `LR` and `R2`). Close with a jumper cap only when bench-testing a single branch. |
 
 ---
 
 ## 3. Critical `CN105` Cable Polarity Check Before First Plug-In!
 
-Never trust wire colors blindly on aftermarket JST pigtails — **a mirrored 1-to-1 double-ended cable swaps Pin 1 (`+12 V`) with Pin 5 (`RX`)**, which would send `+12 V` into the UART level shifter and destroy the ESP32-S3!
+Never trust wire colors blindly on aftermarket JST pigtails — **a mirrored 1-to-1 double-ended cable swaps Pin 1 (`+12 V`) with Pin 5 (`RX`)**, which would feed `+12 V` into the 5 V UART level shifter and destroy the ESP32-S3!
 
-Before plugging `J2` into our PCB:
-1. Turn **OFF** the AC circuit breaker, plug the **`JST PAP-05V-S`** end into the Mitsubishi indoor unit's `CN105` port, turn the breaker back on, and check with a multimeter on the bare/PCB cable end:
-   - **Pin 1** (square pad on `J2`, top pin near `CN105` text) = **`+12 V DC`** (relative to Pin 2 `GND`)
+1. Turn **OFF** the AC circuit breaker, plug the **`JST PAP-05V-S`** end into the Mitsubishi indoor unit's `CN105` port, turn the breaker on, and verify on the PCB cable end with a multimeter before plugging into `J2`:
+   - **Pin 1** (top square pad near `CN105` text) = **`+12 V DC`** (protected by reverse-blocking Schottky `D2`)
    - **Pin 2** = **`GND`**
    - **Pin 3** = **`+5 V DC`**
    - **Pin 4** = **`AC TX`** (~5 V idle)
    - **Pin 5** = **`AC RX`** (~5 V idle)
-2. *(Backup power bonus)*: If your specific Mitsubishi indoor unit model leaves `CN105` Pin 1 (`+12 V`) unpopulated, you can leave Pin 1 disconnected and simply power the XIAO through its **USB-C port** from any 5 V phone charger plugged into your false-ceiling AC outlet! (`D1` safely isolates the rails, while Pin 3 `+5 V` still biases the 5 V UART level shifter.)
 
 ---
 
-## 4. Flashing Firmware & Web App Over USB-C
-
-Plug USB-C straight into the `Seeed XIAO ESP32S3` (safe even while seated in the carrier PCB thanks to Schottky diode `D1`) and run from `firmware/`:
+## 4. Flashing Master Firmware & Web App Over USB-C
 ```powershell
+cd firmware
 pio run -e mitsubishi_cn105_xiao_s3 -t upload
 pio run -e mitsubishi_cn105_xiao_s3 -t uploadfs
 ```
-On first boot, connect to Wi-Fi hotspot **`Mitsubishi-AC-Setup`** (password: **`cn105setup`**), open `http://192.168.4.1` (or `http://mitsubishi-ac.local`), save your home Wi-Fi credentials, and all future updates can be uploaded wirelessly from the browser (`Settings → Wireless OTA`).
+Connect once to Wi-Fi **`Mitsubishi-AC-Setup`** (password: **`cn105setup`**) to enter your home Wi-Fi, then manage your AC and all 6 motorized grilles at `http://mitsubishi-ac.local`.
