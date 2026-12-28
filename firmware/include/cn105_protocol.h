@@ -98,8 +98,22 @@ private:
     uint32_t _ledOffAtMs = 0;
     uint8_t _pollIndex = 0;
 
+    // Outgoing frame queue: the indoor unit drops frames that arrive back-to-back,
+    // so every frame is spaced by kTxSpacingMs and sent from loop().
+    static constexpr size_t kTxQueueLen = 8;
+    static constexpr size_t kMaxFrame = 22;   // 5 header + 16 payload + 1 checksum
+    static constexpr uint32_t kTxSpacingMs = 300;
+    struct TxFrame { uint8_t len; uint8_t bytes[kMaxFrame]; };
+    TxFrame _txQueue[kTxQueueLen];
+    size_t _txHead = 0;
+    size_t _txCount = 0;
+    uint32_t _lastTxMs = 0;
+    // After a write, ignore settings polls for a moment so stale replies don't undo the UI
+    uint32_t _ignoreSettingsUntilMs = 0;
+
     static uint8_t calcChecksum(const uint8_t* bytes, size_t len);
     void sendPacket(uint8_t msgType, const uint8_t* payload, size_t payloadLen);
+    void flushTxQueue(uint32_t now);
     void sendConnectPacket();
     void sendInfoRequest(uint8_t infoCode);
     void sendRemoteTempPacket(bool active, float tempC);

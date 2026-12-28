@@ -20,14 +20,16 @@ public:
     void publishStateNow();
 
     bool mqttConnected() const;
+    // Matter is NOT implemented yet (needs the Arduino-ESP32 3.x Matter library and a
+    // per-device onboarding code). Report it honestly instead of showing a fake code.
     bool matterReady() const { return _matterEnabled; }
-    String matterManualPairingCode() const { return "3497-011-2332"; }
+    String matterManualPairingCode() const { return ""; }
 
 private:
     MitsubishiCN105* _ac = nullptr;
     std::function<void()> _onExternalCmd;
     MqttSettings _cfg;
-    bool _matterEnabled = true;
+    bool _matterEnabled = false;
     bool _discoverySent = false;
     uint32_t _lastReconnectAttemptMs = 0;
     uint32_t _lastStatePublishMs = 0;

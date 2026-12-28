@@ -9,8 +9,9 @@ static constexpr int PIN_CN105_TX   = 43;  // XIAO D6 (TX) -> Q2 (2N7002) -> J2 
 static constexpr int PIN_CN105_RX   = 44;  // XIAO D7 (RX) <- Q1 (2N7002) <- J2 Pin 4 (AC TX)
 static constexpr uint32_t CN105_BAUD = 2400;
 
-static constexpr int PIN_LED_WIFI   = 21;  // XIAO built-in user LED (GPIO21)
-static constexpr int PIN_LED_CN105  = 1;   // XIAO D0 (optional activity LED)
+static constexpr int PIN_LED_WIFI   = 21;  // XIAO built-in orange user LED (GPIO21)
+static constexpr bool LED_WIFI_ACTIVE_LOW = true;  // XIAO user LED lights when GPIO21 is LOW
+static constexpr int PIN_LED_CN105  = -1;  // No activity LED on the XIAO carrier (D0 is unconnected)
 static constexpr int PIN_BTN_BOOT   = 0;   // XIAO onboard BOOT button
 
 // V2 Room-Damper / Zoning Expansion Header (J3: +3V3, GND, D4/D5/D3)
@@ -32,6 +33,7 @@ static constexpr uint32_t CN105_BAUD = 2400;
 
 // Status LEDs (Active HIGH via 2.2k current-limiting resistors R11, R12)
 static constexpr int PIN_LED_WIFI   = 4;   // U1 Pin 4 (IO4) -> R11 -> D5 (Blue)
+static constexpr bool LED_WIFI_ACTIVE_LOW = false;
 static constexpr int PIN_LED_CN105  = 5;   // U1 Pin 5 (IO5) -> R12 -> D6 (Amber)
 
 // User / Boot Button (Active LOW with 10k pull-up R9 -> SW2)
@@ -45,5 +47,10 @@ static constexpr int PIN_EXP_DIR    = 48;  // U1 Pin 25 (IO48) -> J3 Pin 5
 #endif
 
 // Firmware metadata
-static constexpr const char* FW_VERSION = "1.1.0";
+static constexpr const char* FW_VERSION = "1.3.0";
 static constexpr const char* MDNS_HOSTNAME = "mitsubishi-ac";
+
+// Setup access point (only used when no Wi-Fi is configured or the router is unreachable).
+// WPA2 needs >= 8 characters. Change it here before flashing if you like.
+static constexpr const char* SETUP_AP_SSID = "Mitsubishi-AC-Setup";
+static constexpr const char* SETUP_AP_PASS = "cn105setup";

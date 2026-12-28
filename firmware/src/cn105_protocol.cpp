@@ -19,6 +19,9 @@ void MitsubishiCN105::begin(HardwareSerial& serial, int rxPin, int txPin, int ac
     sendConnectPacket();
 }
 
+// Mitsubishi checksum: 0xFC minus the low byte of the sum of EVERY byte before the
+// checksum, INCLUDING the 0xFC start byte. Reference connect frame:
+// FC 5A 01 30 02 CA 01 -> A8  (same as SwiCago/HeatPump & echavet/MitsubishiCN105ESPHome)
 uint8_t MitsubishiCN105::calcChecksum(const uint8_t* bytes, size_t len) {
     uint32_t sum = 0;
     for (size_t i = 0; i < len; ++i) {
@@ -35,18 +38,29 @@ void MitsubishiCN105::pulseLed() {
 }
 
 void MitsubishiCN105::sendPacket(uint8_t msgType, const uint8_t* payload, size_t payloadLen) {
-    if (!_serial || payloadLen > 32) return;
-    uint8_t frame[40];
-    frame[0] = CN105_START_BYTE;
-    frame[1] = msgType;
-    frame[2] = CN105_HDR_1;
-    frame[3] = CN105_HDR_2;
-    frame[4] = static_cast<uint8_t>(payloadLen);
-    memcpy(&frame[5], payload, payloadLen);
-    // Checksum sums all bytes AFTER 0xFC (indices 1 .. 4+payloadLen)
-    frame[5 + payloadLen] = calcChecksum(&frame[1], 4 + payloadLen);
+    if (!_serial || payloadLen > 16) return;
+    if (_txCount >= kTxQueueLen) return;  // Queue full: drop (next poll/keepalive will retry)
+    TxFrame& f = _txQueue[(_txHead + _txCount) % kTxQueueLen];
+    f.bytes[0] = CN105_START_BYTE;
+    f.bytes[1] = msgType;
+    f.bytes[2] = CN105_HDR_1;
+    f.bytes[3] = CN105_HDR_2;
+    f.bytes[4] = static_cast<uint8_t>(payloadLen);
+    memcpy(&f.bytes[5], payload, payloadLen);
+    f.bytes[5 + payloadLen] = calcChecksum(f.bytes, 5 + payloadLen);
+    f.len = static_cast<uint8_t>(6 + payloadLen);
+    _txCount++;
+    flushTxQueue(millis());
+}
 
-    _serial->write(frame, 6 + payloadLen);
+void MitsubishiCN105::flushTxQueue(uint32_t now) {
+    if (_txCount == 0 || !_serial) return;
+    if (_lastTxMs != 0 && (now - _lastTxMs) < kTxSpacingMs) return;
+    const TxFrame& f = _txQueue[_txHead];
+    _serial->write(f.bytes, f.len);
+    _txHead = (_txHead + 1) % kTxQueueLen;
+    _txCount--;
+    _lastTxMs = now == 0 ? 1 : now;
     _state.txPackets++;
     pulseLed();
 }
@@ -107,21 +121,26 @@ void MitsubishiCN105::applyCommand(const AcControlCommand& cmd) {
         payload[7] = static_cast<uint8_t>(_state.vane);
     }
     payload[1] = mask;
+    _ignoreSettingsUntilMs = millis() + 3000;
     sendPacket(0x41, payload, sizeof(payload));
 }
 
 void MitsubishiCN105::setRemoteRoomTemperature(float tempC, const String& sourceName) {
-    float clamped = constrain(tempC, 10.0f, 40.0f);
+    float clamped = constrain(tempC, 10.0f, 38.0f);
+    float rounded = roundf(clamped * 2.0f) * 0.5f;
+    bool changed = !_state.remoteTempActive || fabsf(rounded - _state.roomTempC) > 0.01f;
     _state.remoteTempActive = true;
     _state.remoteTempSource = sourceName;
-    _state.roomTempC = roundf(clamped * 2.0f) * 0.5f;
-    if (_state.cn105Connected) {
+    _state.roomTempC = rounded;
+    // Only talk to the unit when the value changes; loop() sends a keep-alive every 25 s
+    if (_state.cn105Connected && changed) {
         sendRemoteTempPacket(true, _state.roomTempC);
+        _lastRemoteTempPushMs = millis();
     }
-    _lastRemoteTempPushMs = millis();
 }
 
 void MitsubishiCN105::clearRemoteRoomTemperature() {
+    if (!_state.remoteTempActive) return;
     _state.remoteTempActive = false;
     _state.remoteTempSource = "wall_panel";
     _state.roomTempC = _state.acInternalTempC;
@@ -134,12 +153,13 @@ void MitsubishiCN105::sendRemoteTempPacket(bool active, float tempC) {
     uint8_t payload[16] = {0};
     payload[0] = 0x07;  // Remote room temperature override packet
     if (active) {
+        float t = roundf(constrain(tempC, 10.0f, 38.0f) * 2.0f) * 0.5f;
         payload[1] = 0x01;
-        float clamped = constrain(tempC, 16.0f, 31.0f);
-        payload[2] = static_cast<uint8_t>(3 + static_cast<int>((clamped - 10.0f) * 2.0f));
-        payload[3] = 0x80 | (static_cast<uint8_t>(roundf(tempC * 2.0f)) & 0x7F);
+        payload[2] = static_cast<uint8_t>(3 + static_cast<int>(lroundf((t - 10.0f) * 2.0f)));  // legacy encoding
+        payload[3] = static_cast<uint8_t>(lroundf(t * 2.0f) + 128);                         // 0.5 C encoding
     } else {
-        payload[1] = 0x00;  // Revert indoor unit back to PAC-YT52CRA / return-air thermistor
+        payload[1] = 0x00;  // Revert to the unit's own return-air thermistor / wall panel
+        payload[3] = 0x80;  // Value the official MHK1/MHK2 thermostats send when disabling
     }
     sendPacket(0x41, payload, sizeof(payload));
 }
@@ -161,11 +181,10 @@ void MitsubishiCN105::loop() {
     while (_serial && _serial->available() > 0) {
         processIncomingByte(static_cast<uint8_t>(_serial->read()));
     }
+    flushTxQueue(now);
 
-    // Auto-enable bench Simulation Mode if no physical AC responds within 6s after boot
-    if (!_state.cn105Connected && !_state.simulationMode && (now - _lastConnectAttemptMs > 6000)) {
-        _state.simulationMode = true;
-    }
+    // NOTE: Simulation mode is NEVER enabled automatically. A real install must not show
+    // invented temperatures if the CN105 cable is loose; use the BOOT button or the app.
 
     if (!_state.cn105Connected) {
         if (now - _lastConnectAttemptMs >= 5000) {
@@ -174,7 +193,7 @@ void MitsubishiCN105::loop() {
         }
     } else {
         // Poll settings (0x02), room temp (0x03), and operating status (0x06) every 1.5s
-        if (now - _lastPollMs >= 1500) {
+        if (_txCount == 0 && now - _lastPollMs >= 1500) {
             _lastPollMs = now;
             static const uint8_t kPolls[3] = {0x02, 0x03, 0x06};
             sendInfoRequest(kPolls[_pollIndex % 3]);
@@ -235,7 +254,7 @@ void MitsubishiCN105::processIncomingByte(uint8_t b) {
 
     if (_expectedLen > 0 && _rxLen == _expectedLen) {
         _inFrame = false;
-        uint8_t expectedCrc = calcChecksum(&_rxBuf[1], _expectedLen - 2);
+        uint8_t expectedCrc = calcChecksum(_rxBuf, _expectedLen - 1);  // includes 0xFC
         if (_rxBuf[_expectedLen - 1] == expectedCrc) {
             parsePacket(_rxBuf, _expectedLen);
         }
@@ -254,8 +273,13 @@ void MitsubishiCN105::parsePacket(const uint8_t* frame, size_t totalLen) {
 
     // Connect ACK (0x7A) or Info Response (0x62)
     if (msgType == 0x7A) {
+        bool wasConnected = _state.cn105Connected;
         _state.cn105Connected = true;
         _state.simulationMode = false;
+        if (!wasConnected && _state.remoteTempActive) {
+            sendRemoteTempPacket(true, _state.roomTempC);  // Re-apply BLE room temp after (re)connect
+            _lastRemoteTempPushMs = millis();
+        }
         return;
     }
 
@@ -264,8 +288,11 @@ void MitsubishiCN105::parsePacket(const uint8_t* frame, size_t totalLen) {
         _state.simulationMode = false;
         uint8_t infoType = data[0];
         if (infoType == 0x02) {
+            if (static_cast<int32_t>(millis() - _ignoreSettingsUntilMs) < 0) return;  // write in flight
             _state.power = (data[3] != 0x00);
-            _state.mode = static_cast<AcMode>(data[4]);
+            uint8_t mode = data[4];
+            if (mode > 0x08) mode -= 0x08;  // Strip the i-See sensor flag some units set
+            _state.mode = static_cast<AcMode>(mode);
             if (dataLen >= 12 && data[11] != 0x00) {
                 _state.targetTempC = static_cast<float>(data[11] & 0x7F) * 0.5f;
             } else {

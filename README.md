@@ -1,52 +1,45 @@
-# Mitsubishi Electric `CN105` Smart AC Controller — Custom PCB, Firmware & PWA App
+# Mitsubishi Electric `CN105` Smart AC Controller — Custom PCB, ESP32-S3 Firmware & PWA
 
-Full-stack open hardware + embedded firmware + installable Web App (PWA) to control a ducted **Mitsubishi Electric** AC indoor unit (paired with a wired `PAC-YT52CRA` / `PAC-YT51CRA` MA wall controller) locally over Wi-Fi, BLE, Apple Home / Google Home (**Matter**), and Home Assistant (**MQTT**).
+Open-hardware PCB + ESP32-S3 firmware + installable Progressive Web App (PWA) to locally control a ducted **Mitsubishi Electric** heat-pump AC via its internal 5-pin **`CN105`** UART port (`2400 baud, 8E1`), working in full two-way sync alongside the existing wired `PAC-YT51CRA` / `PAC-YT52CRA` wall panel.
 
 ---
 
 ## Repository Layout
 
-- `hardware/mitsubishi-cn105/` — **KiCad 10 Hardware Project** (`60 × 48 mm` 2-layer PCB, ERC & DRC verified, with `J3` 5-pin v2 room-damper / zoning expansion bus)
-  - `mitsubishi-cn105.kicad_pro` / `.kicad_sch` / `.kicad_pcb` — Native KiCad 10 project files
-  - `mitsubishi-cn105-schematic.pdf` — High-resolution printable schematic diagram
-  - `mitsubishi-cn105.step` — 3D ISO-10303 STEP board assembly for enclosure fit checks
-  - `production/` — Ready-to-order **JLCPCB Factory SMT Assembly Pack**:
-    - `mitsubishi-cn105-gerbers-jlcpcb.zip` — Gerbers + Excellon drill files
-    - `mitsubishi-cn105-jlcpcb-bom.csv` — Cost-optimized Bill of Materials with LCSC part numbers
-    - `mitsubishi-cn105-jlcpcb-cpl.csv` — Component Pick-and-Place coordinates
-- `firmware/` — **ESP32-S3 PlatformIO Firmware (`ESP32-S3-WROOM-1-N8R2`)**
-  - Genuine `2400 baud, 8E1` Mitsubishi `CN105` bidirectional UART driver + **Simulated AC Mode** for USB-C desk testing
-  - Passive **BLE wireless room-thermometer scanner** (`BTHome v2` & `ATC / pvvx` Xiaomi Mijia `LYWSD03MMC`) feeding real room temperature to `CN105`
-  - Simultaneous local **Async WebSocket + REST API**, **Home Assistant MQTT Auto-Discovery**, **Matter-over-Wi-Fi** hook, local CET/CEST schedule engine, and **Wireless Browser OTA** updates
-- `app/` — **Custom Installable Progressive Web App (PWA)**
-  - Works on iPhone, Android, and desktop browsers (`Add to Home Screen`)
-  - Includes a built-in **Interactive Simulator** (with virtual `PAC-YT52CRA` wall-panel sync test buttons) so you can try the entire UI immediately before your PCBs arrive
+- **`hardware/mitsubishi-cn105-xiao/` — Recommended `v1.2.2` Economic Carrier PCB (`46 × 38 mm`)**
+  - Uses a plug-in **`Seeed Studio XIAO ESP32S3`** + **100% JLCPCB Basic SMD parts (\$0 extended fees)** → **~\$16 for 5 assembled PCBs** on JLCPCB Economic PCBA, plus 4 easy through-hole parts soldered at home in ~10 minutes.
+  - `mitsubishi-cn105-xiao.kicad_pro` / `.kicad_sch` / `.kicad_pcb` / `.step` — KiCad 10 design (`0` ERC, `0` DRC).
+  - `mitsubishi-cn105-xiao-schematic.pdf` — Printable schematic diagram.
+  - `production/` — Verified JLCPCB Gerbers ZIP, 7-row Basic BOM CSV, and 3D-verified CPL CSV.
+  - `SHOPPING_AND_SOLDERING.md` — Exact shopping list, `CN105` cable polarity checklist, and flashing guide.
+- **`hardware/mitsubishi-cn105/` — Alternative `v1.1` All-in-One `ESP32-S3-WROOM-1-N16R8` PCB (`60 × 48 mm`)**
+  - Full surface-mount design (requires JLCPCB Standard PCBA).
+- **`firmware/` — ESP32-S3 PlatformIO Firmware (`v1.3.0`)**
+  - True `2400 8E1` Mitsubishi `CN105` driver (`0xFC` checksum, 300 ms TX frame pacing, `0.5 °C` target & remote room temperature precision, automatic staleness fallback to the AC's return thermistor).
+  - Thread-safe FreeRTOS queue isolation between `NimBLE 2.x` passive BLE scanner (`BTHome v2` & `ATC / pvvx` Xiaomi Mijia `LYWSD03MMC`), `ESPAsyncWebServer` WebSocket/REST handlers, and the main `CN105` control loop.
+  - Home Assistant **MQTT Auto-Discovery**, persistent NVS schedules (`CET/CEST` automatic DST), WPA2 setup AP fallback (`Mitsubishi-AC-Setup` / `cn105setup`) with background router auto-reconnect, and browser **Wireless OTA** updates.
+  - Built-in **Bench Simulation Mode** (toggled via BOOT button or UI, never auto-activated on a real AC).
+- **`app/` — Installable Progressive Web App (PWA)**
+  - Works on iOS, Android, and desktop (`Add to Home Screen`), mirrored into `firmware/data/` for `LittleFS`.
+  - Includes an offline **Interactive Simulator** for zero-hardware UI testing.
 
 ---
 
 ## Quick Start
 
-### 1. Preview the App Right Now (Zero Hardware Needed)
-Run a local static server from `app/` and open it in your browser:
+### 1. Preview the Web App Locally (No Hardware Required)
 ```powershell
 python -m http.server 8080 --directory app
 ```
-Then open `http://localhost:8080`.
+Open `http://localhost:8080`.
 
-### 2. Inspect or Edit the PCB in KiCad 10
-Open `hardware/mitsubishi-cn105/mitsubishi-cn105.kicad_pro` in **KiCad 10** to inspect the schematic, 2-layer copper layout, and 3D board viewer (`Alt+3`).
-
-### 3. Order Factory-Assembled PCBs from JLCPCB
-1. Go to https://jlcpcb.com and upload `hardware/mitsubishi-cn105/production/mitsubishi-cn105-gerbers-jlcpcb.zip`.
-2. Enable **PCB Assembly** (Top side, Economic PCBA, Qty 5).
-3. Upload `mitsubishi-cn105-jlcpcb-bom.csv` and `mitsubishi-cn105-jlcpcb-cpl.csv`, verify component orientation in JLCPCB's 3D preview, and place the order.
-4. Pick up a pre-crimped **5-pin `JST PAP-05V-S` (AC `CN105` end) to `JST PHR-5` 2.0 mm cable** (1.5 m–2 m), a small **IP65 ABS enclosure** (`~70 × 50 × 27 mm` with cable gland), and optional acrylic **conformal coating** spray/brush for bathroom false-ceiling steam protection.
-
-### 4. Flash Firmware Over USB-C (First Time Only)
-Plug your assembled PCB into your PC via USB-C and run with PlatformIO:
+### 2. Build & Flash Firmware (`Seeed Studio XIAO ESP32S3`)
 ```powershell
 cd firmware
-pio run -t upload
-pio run -t uploadfs
+pio run -e mitsubishi_cn105_xiao_s3 -t upload
+pio run -e mitsubishi_cn105_xiao_s3 -t uploadfs
 ```
-Connect to the `Mitsubishi-AC-Setup` Wi-Fi hotspot once to enter your home Wi-Fi credentials, coat and close the IP65 box, turn off the AC breaker before plugging into `CN105` up in the bathroom false ceiling, and enjoy wireless control & future OTA updates from `http://mitsubishi-ac.local`!
+Connect to Wi-Fi **`Mitsubishi-AC-Setup`** (password: **`cn105setup`**) once to configure your home Wi-Fi, then access the controller anytime at `http://mitsubishi-ac.local`.
+
+### 3. Order the `v1.2.2` Carrier PCBs (~$16 for 5 Assembled Boards)
+Follow the step-by-step instructions and `CN105` cable verification checklist in [`hardware/mitsubishi-cn105-xiao/SHOPPING_AND_SOLDERING.md`](hardware/mitsubishi-cn105-xiao/SHOPPING_AND_SOLDERING.md).

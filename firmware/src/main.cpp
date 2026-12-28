@@ -5,13 +5,25 @@
 #include <Preferences.h>
 #include <Update.h>
 #include <time.h>
+#include <vector>
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "board_pins.h"
 #include "cn105_protocol.h"
 #include "ble_room_sensors.h"
 #include "smart_home_bridge.h"
+
+// -----------------------------------------------------------------------------
+// Threading model
+//   * AsyncWebServer / WebSocket callbacks run in the async_tcp task.
+//   * NimBLE callbacks run in the BLE host task (queued inside BleRoomSensorManager).
+//   * EVERYTHING that touches the AC, sensors, schedules or Preferences runs in loop().
+// Web handlers therefore only (a) enqueue requests and (b) read a cached JSON snapshot,
+// both protected by g_lock. This avoids UART frame interleaving and String/vector races.
+// -----------------------------------------------------------------------------
 
 struct ScheduleRule {
     String id;
@@ -25,6 +37,12 @@ struct ScheduleRule {
     float targetTempC = 22.0f;
 };
 
+enum class ReqKind : uint8_t { Control, SensorAlias, Schedules, Config };
+struct PendingRequest {
+    ReqKind kind;
+    String body;
+};
+
 static MitsubishiCN105 g_ac;
 static BleRoomSensorManager g_bleRooms;
 static SmartHomeBridge g_smartHome;
@@ -32,11 +50,45 @@ static AsyncWebServer g_server(80);
 static AsyncWebSocket g_ws("/ws");
 static std::vector<ScheduleRule> g_schedules;
 
+static SemaphoreHandle_t g_lock = nullptr;
+static std::vector<PendingRequest> g_pending;   // guarded by g_lock
+static String g_stateCache = "{}";              // guarded by g_lock
+static volatile bool g_otaInProgress = false;
+static bool g_otaBeginOk = false;
+
 static uint32_t g_lastBroadcastMs = 0;
 static int g_lastScheduleMinuteKey = -1;
 static uint32_t g_btnPressStartMs = 0;
 static bool g_btnWasPressed = false;
+
+// Wi-Fi state
+static String g_wifiSsid;
+static String g_wifiPass;
 static bool g_apMode = false;
+static uint32_t g_lastWifiRetryMs = 0;
+static uint32_t g_staConnectedSinceMs = 0;
+
+// ----------------------------------------------------------------------------- helpers
+static void setWifiLed(bool on) {
+    if (PIN_LED_WIFI < 0) return;
+    digitalWrite(PIN_LED_WIFI, (on != LED_WIFI_ACTIVE_LOW) ? HIGH : LOW);
+}
+
+static void enqueueRequest(ReqKind kind, const uint8_t* data, size_t len) {
+    PendingRequest r{kind, String()};
+    r.body.reserve(len + 1);
+    for (size_t i = 0; i < len; ++i) r.body += static_cast<char>(data[i]);
+    xSemaphoreTake(g_lock, portMAX_DELAY);
+    if (g_pending.size() < 16) g_pending.push_back(std::move(r));
+    xSemaphoreGive(g_lock);
+}
+
+static String getStateCache() {
+    xSemaphoreTake(g_lock, portMAX_DELAY);
+    String copy = g_stateCache;
+    xSemaphoreGive(g_lock);
+    return copy;
+}
 
 static String buildFullStateJson() {
     JsonDocument doc;
@@ -62,8 +114,8 @@ static String buildFullStateJson() {
     diag["uptimeSec"] = millis() / 1000;
     diag["rxPackets"] = st.rxPackets;
     diag["txPackets"] = st.txPackets;
-    diag["wifiRssi"] = g_apMode ? 0 : WiFi.RSSI();
-    diag["ip"] = g_apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+    diag["wifiRssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
+    diag["ip"] = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
     diag["apMode"] = g_apMode;
     diag["freeHeapKb"] = ESP.getFreeHeap() / 1024;
     diag["psramKb"] = ESP.getPsramSize() / 1024;
@@ -103,14 +155,131 @@ static String buildFullStateJson() {
     return out;
 }
 
+// Must only be called from loop()
 static void broadcastState() {
     g_lastBroadcastMs = millis();
+    String json = buildFullStateJson();
+    xSemaphoreTake(g_lock, portMAX_DELAY);
+    g_stateCache = json;
+    xSemaphoreGive(g_lock);
     if (g_ws.count() > 0) {
-        g_ws.textAll(buildFullStateJson());
+        g_ws.textAll(json);
     }
 }
 
-static void applyIncomingJsonCommand(const JsonVariantConst& root) {
+// ----------------------------------------------------------------------------- schedules
+static void saveSchedules() {
+    JsonDocument doc;
+    JsonArray arr = doc.to<JsonArray>();
+    for (const auto& r : g_schedules) {
+        JsonObject o = arr.add<JsonObject>();
+        o["id"] = r.id;
+        o["label"] = r.label;
+        o["enabled"] = r.enabled;
+        o["hour"] = r.hour;
+        o["minute"] = r.minute;
+        o["daysMask"] = r.daysMask;
+        o["power"] = r.power;
+        o["mode"] = r.mode;
+        o["targetTempC"] = r.targetTempC;
+    }
+    String out;
+    serializeJson(doc, out);
+    Preferences prefs;
+    prefs.begin("schedules", false);
+    prefs.putString("json", out);
+    prefs.end();
+}
+
+static void loadSchedulesFromArray(JsonArrayConst arr) {
+    g_schedules.clear();
+    for (JsonObjectConst o : arr) {
+        if (g_schedules.size() >= 16) break;
+        ScheduleRule r;
+        r.id = o["id"] | String(millis());
+        r.label = o["label"] | "Schedule";
+        r.enabled = o["enabled"] | true;
+        r.hour = constrain(o["hour"] | 7, 0, 23);
+        r.minute = constrain(o["minute"] | 0, 0, 59);
+        r.daysMask = (o["daysMask"] | 0x7F) & 0x7F;
+        r.power = o["power"] | true;
+        r.mode = o["mode"] | "heat";
+        r.targetTempC = o["targetTempC"] | 22.0f;
+        g_schedules.push_back(r);
+    }
+}
+
+static void loadSchedules() {
+    Preferences prefs;
+    prefs.begin("schedules", true);
+    String json = prefs.getString("json", "");
+    prefs.end();
+
+    JsonDocument doc;
+    if (json.length() > 0 && !deserializeJson(doc, json) && doc.is<JsonArray>()) {
+        loadSchedulesFromArray(doc.as<JsonArrayConst>());
+        return;
+    }
+    // First boot: example rules are DISABLED so the AC never switches itself on unexpectedly
+    g_schedules.push_back({"morning_warm", "Morning Warm-Up", false, 7, 15, 0x1F, true, "heat", 22.0f});
+    g_schedules.push_back({"kids_bath", "Kids Evening Bath Pre-Warm", false, 19, 30, 0x7F, true, "heat", 23.0f});
+    g_schedules.push_back({"night_off", "Night Sleep Eco Off", false, 23, 0, 0x7F, false, "heat", 21.0f});
+}
+
+static void checkSchedules() {
+    struct tm tmNow;
+    if (!getLocalTime(&tmNow, 0)) return;   // Not synced with NTP yet
+    if (tmNow.tm_year < (2024 - 1900)) return;
+
+    int minuteKey = tmNow.tm_yday * 1440 + tmNow.tm_hour * 60 + tmNow.tm_min;
+    if (minuteKey == g_lastScheduleMinuteKey) return;
+    g_lastScheduleMinuteKey = minuteKey;
+
+    // Convert tm_wday (0=Sun..6=Sat) to bit 0=Mon..6=Sun
+    int dayBit = (tmNow.tm_wday == 0) ? 6 : (tmNow.tm_wday - 1);
+    for (const auto& r : g_schedules) {
+        if (!r.enabled) continue;
+        if (((r.daysMask >> dayBit) & 0x01) == 0) continue;
+        if (r.hour == tmNow.tm_hour && r.minute == tmNow.tm_min) {
+            AcControlCommand cmd;
+            cmd.hasPower = true;
+            cmd.power = r.power;
+            if (r.power) {
+                cmd.hasMode = true;
+                cmd.mode = MitsubishiCN105::strToMode(r.mode);
+                cmd.hasTargetTemp = true;
+                cmd.targetTempC = r.targetTempC;
+            }
+            g_ac.applyCommand(cmd);
+            g_smartHome.publishStateNow();
+            broadcastState();
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------- commands
+static void syncRemoteTemperature() {
+    float t = 0.0f;
+    String label;
+    if (g_bleRooms.getActiveTemperature(t, label, g_ac.state().simulationMode)) {
+        g_ac.setRemoteRoomTemperature(t, label);
+    } else {
+        // Wall panel selected, sensor unknown, or sensor silent > 5 min (dead battery):
+        // hand regulation back to the indoor unit instead of freezing on an old value.
+        g_ac.clearRemoteRoomTemperature();
+    }
+}
+
+static void setSimulation(bool enabled) {
+    g_ac.setSimulationMode(enabled);
+    if (enabled) {
+        g_bleRooms.seedDemoSensors();
+    } else {
+        g_bleRooms.removeDemoSensors();
+    }
+}
+
+static void applyControlJson(JsonVariantConst root) {
     AcControlCommand cmd;
     bool hasAcCmd = false;
 
@@ -144,95 +313,159 @@ static void applyIncomingJsonCommand(const JsonVariantConst& root) {
         g_smartHome.publishStateNow();
     }
 
+    if (!root["simulationMode"].isNull()) {
+        setSimulation(root["simulationMode"].as<bool>());
+    }
+
     if (!root["activeSensorMac"].isNull()) {
-        String mac = root["activeSensorMac"].as<String>();
-        g_bleRooms.setActiveSensorMac(mac);
-        float t = 0.0f;
-        String label;
-        if (g_bleRooms.getActiveTemperature(t, label)) {
-            g_ac.setRemoteRoomTemperature(t, label);
-        } else {
-            g_ac.clearRemoteRoomTemperature();
+        g_bleRooms.setActiveSensorMac(root["activeSensorMac"].as<String>());
+        syncRemoteTemperature();
+    }
+}
+
+static void processPendingRequests() {
+    std::vector<PendingRequest> batch;
+    xSemaphoreTake(g_lock, portMAX_DELAY);
+    batch.swap(g_pending);
+    xSemaphoreGive(g_lock);
+    if (batch.empty()) return;
+
+    for (const auto& req : batch) {
+        JsonDocument doc;
+        if (deserializeJson(doc, req.body)) continue;
+        switch (req.kind) {
+            case ReqKind::Control:
+                applyControlJson(doc.as<JsonVariantConst>());
+                break;
+            case ReqKind::SensorAlias:
+                g_bleRooms.setAlias(doc["mac"].as<String>(), doc["alias"].as<String>());
+                break;
+            case ReqKind::Schedules:
+                if (doc["schedules"].is<JsonArray>()) {
+                    loadSchedulesFromArray(doc["schedules"].as<JsonArrayConst>());
+                    saveSchedules();
+                }
+                break;
+            case ReqKind::Config:
+                if (!doc["wifiSsid"].isNull()) {
+                    Preferences prefs;
+                    prefs.begin("wifi_cfg", false);
+                    prefs.putString("ssid", doc["wifiSsid"].as<String>());
+                    prefs.putString("pass", doc["wifiPass"] | "");
+                    prefs.end();
+                    g_wifiSsid = doc["wifiSsid"].as<String>();
+                    g_wifiPass = doc["wifiPass"] | "";
+                    g_lastWifiRetryMs = 0;  // Try the new credentials right away
+                }
+                if (doc["mqtt"].is<JsonObject>()) {
+                    JsonObjectConst m = doc["mqtt"];
+                    MqttSettings cfg;
+                    cfg.enabled = m["enabled"] | false;
+                    cfg.host = m["host"] | "";
+                    cfg.port = m["port"] | 1883;
+                    cfg.user = m["user"] | "";
+                    cfg.password = m["password"] | "";
+                    g_smartHome.configureMqtt(cfg);
+                }
+                break;
         }
     }
-
-    if (!root["simulationMode"].isNull()) {
-        g_ac.setSimulationMode(root["simulationMode"].as<bool>());
-    }
-
     broadcastState();
 }
 
+// ----------------------------------------------------------------------------- Wi-Fi
+static void startSetupAp() {
+    if (g_apMode) return;
+    g_apMode = true;
+    WiFi.mode(g_wifiSsid.length() > 0 ? WIFI_AP_STA : WIFI_AP);
+    WiFi.softAP(SETUP_AP_SSID, SETUP_AP_PASS);
+}
+
+static void stopSetupAp() {
+    if (!g_apMode) return;
+    g_apMode = false;
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+}
+
 static void setupWifi() {
-    pinMode(PIN_LED_WIFI, OUTPUT);
-    digitalWrite(PIN_LED_WIFI, LOW);
+    if (PIN_LED_WIFI >= 0) pinMode(PIN_LED_WIFI, OUTPUT);
+    setWifiLed(false);
 
     Preferences prefs;
     prefs.begin("wifi_cfg", true);
-    String ssid = prefs.getString("ssid", "");
-    String pass = prefs.getString("pass", "");
+    g_wifiSsid = prefs.getString("ssid", "");
+    g_wifiPass = prefs.getString("pass", "");
     prefs.end();
 
-    if (ssid.length() > 0) {
+    WiFi.persistent(false);
+    WiFi.setHostname(MDNS_HOSTNAME);
+    if (g_wifiSsid.length() > 0) {
         WiFi.mode(WIFI_STA);
-        WiFi.setHostname(MDNS_HOSTNAME);
-        WiFi.begin(ssid.c_str(), pass.c_str());
+        WiFi.setAutoReconnect(true);
+        WiFi.begin(g_wifiSsid.c_str(), g_wifiPass.c_str());
         uint32_t t0 = millis();
-        while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 12000)) {
-            digitalWrite(PIN_LED_WIFI, !digitalRead(PIN_LED_WIFI));
-            delay(250);
+        while (WiFi.status() != WL_CONNECTED && (millis() - t0 < 15000)) {
+            setWifiLed(((millis() / 250) % 2) == 0);
+            delay(50);
         }
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-        g_apMode = false;
-        digitalWrite(PIN_LED_WIFI, HIGH);
-        MDNS.begin(MDNS_HOSTNAME);
-        MDNS.addService("http", "tcp", 80);
-        // Spain CET/CEST automatic DST timezone
-        configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
+        setWifiLed(true);
+        g_staConnectedSinceMs = millis();
     } else {
-        g_apMode = true;
-        WiFi.mode(WIFI_AP);
-        WiFi.softAP("Mitsubishi-AC-Setup");
-        MDNS.begin(MDNS_HOSTNAME);
+        // Router still booting after a power cut, or no credentials yet: open the setup AP
+        // but KEEP retrying the home network in the background (see wifiLoop()).
+        startSetupAp();
     }
+
+    MDNS.begin(MDNS_HOSTNAME);
+    MDNS.addService("http", "tcp", 80);
+    // Spain CET/CEST automatic DST timezone; SNTP syncs whenever the network comes up
+    configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
 }
 
-static void seedDefaultSchedules() {
-    g_schedules.push_back({"morning_warm", "Morning Warm-Up", true, 7, 15, 0x1F, true, "heat", 22.0f});
-    g_schedules.push_back({"kids_bath", "Kids Evening Bath Pre-Warm", true, 19, 30, 0x7F, true, "heat", 23.0f});
-    g_schedules.push_back({"night_off", "Night Sleep Eco Off", true, 23, 0, 0x7F, false, "heat", 21.0f});
-}
+static void wifiLoop() {
+    uint32_t now = millis();
+    bool connected = (WiFi.status() == WL_CONNECTED);
 
-static void checkSchedules() {
-    struct tm tmNow;
-    if (!getLocalTime(&tmNow, 5)) return;
-
-    int minuteKey = tmNow.tm_yday * 1440 + tmNow.tm_hour * 60 + tmNow.tm_min;
-    if (minuteKey == g_lastScheduleMinuteKey) return;
-    g_lastScheduleMinuteKey = minuteKey;
-
-    // Convert tm_wday (0=Sun..6=Sat) to bit 0=Mon..6=Sun
-    int dayBit = (tmNow.tm_wday == 0) ? 6 : (tmNow.tm_wday - 1);
-    for (const auto& r : g_schedules) {
-        if (!r.enabled) continue;
-        if (((r.daysMask >> dayBit) & 0x01) == 0) continue;
-        if (r.hour == tmNow.tm_hour && r.minute == tmNow.tm_min) {
-            AcControlCommand cmd;
-            cmd.hasPower = true;
-            cmd.power = r.power;
-            if (r.power) {
-                cmd.hasMode = true;
-                cmd.mode = MitsubishiCN105::strToMode(r.mode);
-                cmd.hasTargetTemp = true;
-                cmd.targetTempC = r.targetTempC;
-            }
-            g_ac.applyCommand(cmd);
-            g_smartHome.publishStateNow();
-            broadcastState();
+    if (connected) {
+        if (g_staConnectedSinceMs == 0) g_staConnectedSinceMs = now;
+        setWifiLed(true);
+        // Home network has been stable for 60 s: close the setup AP again
+        if (g_apMode && WiFi.softAPgetStationNum() == 0 && now - g_staConnectedSinceMs > 60000) {
+            stopSetupAp();
         }
+        return;
     }
+
+    g_staConnectedSinceMs = 0;
+    setWifiLed(((now / 1000) % 2) == 0);  // Slow blink = no home Wi-Fi
+    if (g_wifiSsid.length() == 0) return;
+
+    // Lost the router for > 60 s: bring the setup AP back so the device stays reachable
+    if (!g_apMode && g_lastWifiRetryMs != 0 && now - g_lastWifiRetryMs > 60000) {
+        startSetupAp();
+    }
+    if (g_lastWifiRetryMs == 0 || now - g_lastWifiRetryMs >= 30000) {
+        g_lastWifiRetryMs = now == 0 ? 1 : now;
+        WiFi.disconnect(false);
+        WiFi.begin(g_wifiSsid.c_str(), g_wifiPass.c_str());
+    }
+}
+
+// ----------------------------------------------------------------------------- HTTP
+static void handleJsonBody(AsyncWebServer& server, const char* uri, ReqKind kind) {
+    server.on(uri, HTTP_POST, [](AsyncWebServerRequest* req) {}, nullptr,
+              [kind](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+                  if (index != 0 || len != total || total > 4096) {
+                      if (index + len == total) req->send(413, "application/json", "{\"ok\":false}");
+                      return;
+                  }
+                  enqueueRequest(kind, data, len);
+                  req->send(202, "application/json", "{\"ok\":true,\"queued\":true}");
+              });
 }
 
 static void setupHttpAndWebSocket() {
@@ -243,120 +476,49 @@ static void setupHttpAndWebSocket() {
     g_ws.onEvent([](AsyncWebSocket* server, AsyncWebSocketClient* client,
                     AwsEventType type, void* arg, uint8_t* data, size_t len) {
         if (type == WS_EVT_CONNECT) {
-            client->text(buildFullStateJson());
+            client->text(getStateCache());
         } else if (type == WS_EVT_DATA) {
             AwsFrameInfo* info = static_cast<AwsFrameInfo*>(arg);
-            if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
-                JsonDocument doc;
-                if (!deserializeJson(doc, data, len)) {
-                    applyIncomingJsonCommand(doc.as<JsonVariantConst>());
-                }
+            if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT && len < 4096) {
+                enqueueRequest(ReqKind::Control, data, len);
             }
         }
     });
     g_server.addHandler(&g_ws);
 
     g_server.on("/api/state", HTTP_GET, [](AsyncWebServerRequest* req) {
-        req->send(200, "application/json", buildFullStateJson());
+        req->send(200, "application/json", getStateCache());
     });
 
-    g_server.on("/api/control", HTTP_POST, [](AsyncWebServerRequest* req) {}, nullptr,
-                [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
-                    if (index + len != total) return;
-                    JsonDocument doc;
-                    if (deserializeJson(doc, data, len)) {
-                        req->send(400, "application/json", "{\"ok\":false,\"error\":\"invalid_json\"}");
-                        return;
-                    }
-                    applyIncomingJsonCommand(doc.as<JsonVariantConst>());
-                    req->send(200, "application/json", buildFullStateJson());
-                });
+    handleJsonBody(g_server, "/api/control", ReqKind::Control);
+    handleJsonBody(g_server, "/api/sensors/alias", ReqKind::SensorAlias);
+    handleJsonBody(g_server, "/api/schedules", ReqKind::Schedules);
+    handleJsonBody(g_server, "/api/config", ReqKind::Config);
 
-    g_server.on("/api/sensors/alias", HTTP_POST, [](AsyncWebServerRequest* req) {}, nullptr,
-                [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
-                    if (index + len != total) return;
-                    JsonDocument doc;
-                    if (!deserializeJson(doc, data, len)) {
-                        g_bleRooms.setAlias(doc["mac"].as<String>(), doc["alias"].as<String>());
-                        broadcastState();
-                    }
-                    req->send(200, "application/json", buildFullStateJson());
-                });
-
-    g_server.on("/api/schedules", HTTP_POST, [](AsyncWebServerRequest* req) {}, nullptr,
-                [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
-                    if (index + len != total) return;
-                    JsonDocument doc;
-                    if (!deserializeJson(doc, data, len) && doc["schedules"].is<JsonArray>()) {
-                        g_schedules.clear();
-                        for (JsonObject o : doc["schedules"].as<JsonArray>()) {
-                            ScheduleRule r;
-                            r.id = o["id"] | String(millis());
-                            r.label = o["label"] | "Schedule";
-                            r.enabled = o["enabled"] | true;
-                            r.hour = o["hour"] | 7;
-                            r.minute = o["minute"] | 0;
-                            r.daysMask = o["daysMask"] | 0x7F;
-                            r.power = o["power"] | true;
-                            r.mode = o["mode"] | "heat";
-                            r.targetTempC = o["targetTempC"] | 22.0f;
-                            g_schedules.push_back(r);
-                        }
-                        broadcastState();
-                    }
-                    req->send(200, "application/json", buildFullStateJson());
-                });
-
-    g_server.on("/api/config", HTTP_POST, [](AsyncWebServerRequest* req) {}, nullptr,
-                [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
-                    if (index + len != total) return;
-                    JsonDocument doc;
-                    if (!deserializeJson(doc, data, len)) {
-                        if (!doc["wifiSsid"].isNull()) {
-                            Preferences prefs;
-                            prefs.begin("wifi_cfg", false);
-                            prefs.putString("ssid", doc["wifiSsid"].as<String>());
-                            prefs.putString("pass", doc["wifiPass"] | "");
-                            prefs.end();
-                        }
-                        if (doc["mqtt"].is<JsonObject>()) {
-                            JsonObject m = doc["mqtt"];
-                            MqttSettings cfg;
-                            cfg.enabled = m["enabled"] | false;
-                            cfg.host = m["host"] | "";
-                            cfg.port = m["port"] | 1883;
-                            cfg.user = m["user"] | "";
-                            cfg.password = m["password"] | "";
-                            g_smartHome.configureMqtt(cfg);
-                        }
-                    }
-                    req->send(200, "application/json", "{\"ok\":true}");
-                });
-
-    // Wireless Browser OTA Firmware Upload (so ceiling tile never needs lifting again!)
+    // Wireless browser OTA firmware upload (so the ceiling tile never needs lifting again)
     g_server.on("/api/ota", HTTP_POST,
                 [](AsyncWebServerRequest* req) {
-                    bool ok = !Update.hasError();
+                    bool ok = g_otaBeginOk && !Update.hasError() && Update.isFinished();
                     AsyncWebServerResponse* resp = req->beginResponse(
                         ok ? 200 : 500, "application/json",
                         ok ? "{\"ok\":true,\"rebooting\":true}" : "{\"ok\":false,\"error\":\"ota_failed\"}");
                     resp->addHeader("Connection", "close");
                     req->send(resp);
-                    if (ok) {
-                        delay(600);
-                        ESP.restart();
-                    }
+                    // On success loop() sees Update.isFinished() and reboots after ~1 s
+                    if (!ok) g_otaInProgress = false;
                 },
                 [](AsyncWebServerRequest* req, const String& filename, size_t index,
                    uint8_t* data, size_t len, bool final) {
                     if (index == 0) {
-                        Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+                        g_otaInProgress = true;
+                        g_otaBeginOk = Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
                     }
-                    if (len > 0) {
-                        Update.write(data, len);
+                    if (g_otaBeginOk && len > 0 && Update.write(data, len) != len) {
+                        Update.abort();
+                        g_otaBeginOk = false;
                     }
-                    if (final) {
-                        Update.end(true);
+                    if (final && g_otaBeginOk) {
+                        if (!Update.end(true)) g_otaBeginOk = false;
                     }
                 });
 
@@ -367,37 +529,45 @@ static void setupHttpAndWebSocket() {
     g_server.begin();
 }
 
+// ----------------------------------------------------------------------------- main
 void setup() {
-    Serial.begin(115200);
+    Serial.begin(115200);   // USB-CDC on the XIAO (CN105 uses Serial1 on D6/D7)
     pinMode(PIN_BTN_BOOT, INPUT_PULLUP);
+    g_lock = xSemaphoreCreateMutex();
 
-    seedDefaultSchedules();
+    loadSchedules();
     g_ac.begin(Serial1, PIN_CN105_RX, PIN_CN105_TX, PIN_LED_CN105);
-    g_bleRooms.begin(true);
+    g_bleRooms.begin();
     setupWifi();
     g_smartHome.begin(&g_ac, []() { broadcastState(); });
+    broadcastState();   // Prime the JSON cache before the web server starts
     setupHttpAndWebSocket();
 }
 
 void loop() {
+    // Successful OTA: give the HTTP response a moment to flush, then reboot
+    static uint32_t s_otaDoneMs = 0;
+    if (g_otaInProgress && g_otaBeginOk && Update.isFinished()) {
+        if (s_otaDoneMs == 0) s_otaDoneMs = millis();
+        if (millis() - s_otaDoneMs > 1000) ESP.restart();
+    }
+
     g_ac.loop();
     g_bleRooms.loop();
+    wifiLoop();
     g_smartHome.loop();
+    processPendingRequests();
     g_ws.cleanupClients();
     checkSchedules();
 
-    // Keep BLE selected room temperature synced into CN105 every 5 seconds
+    // Keep the selected BLE room temperature synced into CN105 (sends only on change)
     static uint32_t s_lastBleTempSyncMs = 0;
     if (millis() - s_lastBleTempSyncMs >= 5000) {
         s_lastBleTempSyncMs = millis();
-        float t = 0.0f;
-        String label;
-        if (g_bleRooms.getActiveTemperature(t, label)) {
-            g_ac.setRemoteRoomTemperature(t, label);
-        }
+        syncRemoteTemperature();
     }
 
-    // Periodic WebSocket telemetry push every 2s
+    // Periodic WebSocket telemetry push every 2s (also refreshes the /api/state cache)
     if (millis() - g_lastBroadcastMs >= 2000) {
         broadcastState();
     }
@@ -417,8 +587,9 @@ void loop() {
             prefs.end();
             ESP.restart();
         } else if (heldMs >= 60) {
-            g_ac.setSimulationMode(!g_ac.state().simulationMode);
+            setSimulation(!g_ac.state().simulationMode);
             broadcastState();
         }
     }
+    delay(2);  // Yield to the idle task / Wi-Fi stack
 }

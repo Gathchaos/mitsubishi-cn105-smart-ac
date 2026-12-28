@@ -36,8 +36,8 @@
       freeHeapKb: 268,
       psramKb: 2048,
       mqttConnected: false,
-      matterReady: true,
-      matterPairingCode: '3497-011-2332'
+      matterReady: false,
+      matterPairingCode: ''
     },
     sensors: [
       { mac: 'A4:C1:38:4F:12:01', alias: 'Living Room', temperatureC: 21.4, humidityPct: 46, batteryPct: 94, rssi: -58, ageSec: 3, simulated: true },
@@ -179,7 +179,9 @@
       dot.classList.remove('sim');
       statusTxt.textContent = state.cn105Connected
         ? `Live CN105 · ${state.diagnostics?.ip || ''}`
-        : `ESP32 Bench Sim · ${state.diagnostics?.ip || ''}`;
+        : (state.simulationMode
+            ? `ESP32 Bench Sim · ${state.diagnostics?.ip || ''}`
+            : `Waiting for AC (CN105) · ${state.diagnostics?.ip || ''}`);
       simBanner.classList.add('hidden');
     } else {
       dot.classList.add('sim');
@@ -343,7 +345,7 @@
 
   function renderDiagnostics() {
     const d = state.diagnostics || {};
-    document.getElementById('matterCodeText').textContent = d.matterPairingCode || '3497-011-2332';
+    document.getElementById('matterCodeText').textContent = d.matterPairingCode || '\u2014';
     const items = [
       ['CN105 Link', state.cn105Connected ? 'Connected (2400 8E1)' : 'Simulated AC Mode'],
       ['CN105 Packets', `RX ${d.rxPackets ?? 0} / TX ${d.txPackets ?? 0}`],
