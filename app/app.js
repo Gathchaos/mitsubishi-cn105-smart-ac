@@ -45,11 +45,47 @@
       { mac: 'A4:C1:38:91:C3:03', alias: 'Master Bedroom', temperatureC: 21.1, humidityPct: 48, batteryPct: 97, rssi: -64, ageSec: 4, simulated: true }
     ],
     schedules: [
-      { id: 'morning_warm', label: 'Morning Warm-Up', enabled: true, hour: 7, minute: 15, daysMask: 31, power: true, mode: 'heat', targetTempC: 22.0 },
-      { id: 'kids_bath', label: 'Kids Evening Bath Pre-Warm', enabled: true, hour: 19, minute: 30, daysMask: 127, power: true, mode: 'heat', targetTempC: 23.0 },
-      { id: 'night_off', label: 'Night Sleep Eco Off', enabled: true, hour: 23, minute: 0, daysMask: 127, power: false, mode: 'heat', targetTempC: 21.0 }
+      { id: 'morning_warm', label: 'Morning Warm-Up', enabled: false, hour: 7, minute: 15, daysMask: 31, power: true, mode: 'heat', targetTempC: 22.0 },
+      { id: 'kids_bath', label: 'Kids Evening Bath Pre-Warm', enabled: false, hour: 19, minute: 30, daysMask: 127, power: true, mode: 'heat', targetTempC: 23.0 },
+      { id: 'night_off', label: 'Night Sleep Eco Off', enabled: false, hour: 23, minute: 0, daysMask: 127, power: false, mode: 'heat', targetTempC: 21.0 }
+    ],
+    airflowGuardActive: false,
+    zones: [
+      { id: 1, code: 'R1', name: 'Habitación 1 (Ramal Dcho · Enfrente)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 580 },
+      { id: 2, code: 'LR', name: 'Salón · Alivio (Final Dcho · 120 Ω)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 640 },
+      { id: 3, code: 'R4', name: 'Habitación 4 (Ramal Izq · Lado Baño)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 610 },
+      { id: 4, code: 'KT', name: 'Cocina (Ramal Izq · Enfrente)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 550 },
+      { id: 5, code: 'R3', name: 'Habitación 3 (Ramal Izq · Lado Baño)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 590 },
+      { id: 6, code: 'R2', name: 'Habitación 2 (Final Izq Fondo · 120 Ω)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 620 }
     ]
   };
+
+  const MIN_SAFE_TOTAL_OPEN_PCT = 200;
+
+  function recomputeLocalAirflowSafety() {
+    if (!state.zones) return;
+    let sum = 0;
+    state.zones.forEach((z) => {
+      z.effectivePct = z.requestedPct;
+      sum += z.jammed ? z.actualPct : z.effectivePct;
+    });
+    if (sum >= MIN_SAFE_TOTAL_OPEN_PCT) {
+      state.airflowGuardActive = false;
+      return;
+    }
+    state.airflowGuardActive = true;
+    let deficit = MIN_SAFE_TOTAL_OPEN_PCT - sum;
+    // Match firmware GrilleZoneBus relief order: LR (Salón, idx 1) first, KT (idx 3) last
+    const reliefOrder = [1, 0, 2, 4, 5, 3];
+    for (const idx of reliefOrder) {
+      if (deficit <= 0) break;
+      const z = state.zones[idx];
+      if (!z || z.jammed) continue;
+      const add = Math.min(deficit, 100 - z.effectivePct);
+      z.effectivePct += add;
+      deficit -= add;
+    }
+  }
 
   // --- SVG Circular Arc Helpers ---
   function polarToCartesian(cx, cy, r, angleDeg) {
@@ -135,8 +171,9 @@
   }
 
   function sendCommand(patch) {
-    // Optimistic local state update (<16ms UI response!)
-    Object.assign(state, patch);
+    // Optimistic local state update (<16ms UI response!) without clobbering state.zones array
+    const { zones: _zPatch, zoneId: _zId, openPct: _zPct, clearJamZoneId: _cId, ...acPatch } = patch;
+    Object.assign(state, acPatch);
     if (patch.activeSensorMac !== undefined) {
       if (patch.activeSensorMac === 'wall_panel') {
         state.remoteTempActive = false;
@@ -231,9 +268,87 @@
       btn.classList.toggle('active', btn.dataset.vane === String(state.vane));
     });
 
+    renderZones();
     renderSensors();
     renderSchedules();
     renderDiagnostics();
+  }
+
+  function renderZones() {
+    const list = document.getElementById('zoneList');
+    if (!list || !state.zones) return;
+
+    const totalOpen = state.zones.reduce((acc, z) => acc + Number(z.actualPct ?? z.effectivePct ?? 0), 0);
+    const flowBadge = document.getElementById('totalFlowBadge');
+    if (flowBadge) flowBadge.textContent = `${totalOpen}% / 600% Flow`;
+
+    const banner = document.getElementById('airflowGuardBanner');
+    if (banner) banner.classList.toggle('hidden', !state.airflowGuardActive);
+
+    list.innerHTML = state.zones.map((z) => {
+      const bypassed = !z.jammed && z.effectivePct > z.requestedPct;
+      let statusTag = `<span class="zone-status-tag">0.0 mA · Silent</span>`;
+      if (z.jammed) {
+        statusTag = `<span class="zone-status-tag jam">⚠️ Jammed (${z.peakCurrentMa || 1720} mA)</span>`;
+      } else if (z.moving) {
+        statusTag = `<span class="zone-status-tag moving">Moving → ${z.effectivePct}%</span>`;
+      } else if (bypassed) {
+        statusTag = `<span class="zone-status-tag bypass">🛡️ Relief ${z.effectivePct}% (req ${z.requestedPct}%)</span>`;
+      }
+
+      const simJamBtn = !liveConnected
+        ? `<button class="mini-btn" data-sim-jam="${z.id}" title="Simulate stiff grille jam">${z.jammed ? 'Clear Jam' : 'Sim Jam'}</button>`
+        : (z.jammed ? `<button class="mini-btn" data-clear-jam="${z.id}">Retry / Clear</button>` : '');
+
+      return `
+        <div class="zone-card ${z.jammed ? 'jammed' : ''} ${z.moving ? 'moving' : ''}">
+          <div class="zone-top">
+            <div>
+              <div class="zone-title">DIP #${z.id} · ${z.code} — ${z.name}</div>
+              <div class="zone-sub">Servo DS3218 · Actual: <b>${z.actualPct}%</b> · Target: <b>${z.effectivePct}%</b></div>
+            </div>
+            <div class="zone-badges">
+              ${statusTag}
+              <span class="zone-pct">${z.effectivePct}%</span>
+            </div>
+          </div>
+          <div class="zone-slider-row">
+            <input class="zone-slider" type="range" min="0" max="100" step="5" value="${z.requestedPct}" data-zone-slider="${z.id}" />
+            ${simJamBtn}
+          </div>
+        </div>`;
+    }).join('');
+
+    list.querySelectorAll('[data-zone-slider]').forEach((inp) => {
+      inp.onchange = () => {
+        const id = Number(inp.dataset.zoneSlider);
+        const pct = Number(inp.value);
+        const z = state.zones.find((x) => x.id === id);
+        if (z) z.requestedPct = pct;
+        if (!liveConnected) recomputeLocalAirflowSafety();
+        sendCommand({ zoneId: id, openPct: pct });
+      };
+    });
+
+    list.querySelectorAll('[data-clear-jam]').forEach((btn) => {
+      btn.onclick = () => sendCommand({ clearJamZoneId: Number(btn.dataset.clearJam) });
+    });
+
+    list.querySelectorAll('[data-sim-jam]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = Number(btn.dataset.simJam);
+        const z = state.zones.find((x) => x.id === id);
+        if (!z) return;
+        z.jammed = !z.jammed;
+        if (z.jammed) {
+          z.moving = false;
+          z.actualPct = Math.min(z.actualPct, 35);
+          z.peakCurrentMa = 1780;
+        }
+        recomputeLocalAirflowSafety();
+        render();
+      };
+    });
   }
 
   function renderSensors() {
@@ -404,6 +519,26 @@
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
 
+  document.querySelectorAll('[data-scene]').forEach((btn) => {
+    btn.onclick = () => {
+      const presets = {
+        all_open:   { 1: 100, 2: 100, 3: 100, 4: 100, 5: 100, 6: 100 },
+        day_living: { 1: 0,   2: 100, 3: 0,   4: 100, 5: 0,   6: 0   },
+        night_beds: { 1: 80,  2: 0,   3: 80,  4: 0,   5: 80,  6: 80  },
+        test_guard: { 1: 0,   2: 20,  3: 0,   4: 0,   5: 0,   6: 20  }
+      };
+      const map = presets[btn.dataset.scene];
+      if (!map || !state.zones) return;
+      const patchZones = [];
+      state.zones.forEach((z) => {
+        z.requestedPct = map[z.id] ?? 100;
+        patchZones.push({ id: z.id, openPct: z.requestedPct });
+      });
+      if (!liveConnected) recomputeLocalAirflowSafety();
+      sendCommand({ zones: patchZones });
+    };
+  });
+
   // Virtual PAC-YT52CRA wall panel test buttons (proves 2-way sync UX!)
   document.getElementById('simWallPwr').onclick = () => sendCommand({ power: !state.power });
   document.getElementById('simWallDown').onclick = () =>
@@ -520,8 +655,21 @@
       state.diagnostics.rxPackets += 1;
       state.diagnostics.txPackets += 1;
     }
+
+    // Sequential 1-servo-at-a-time open-before-close simulator matching GrilleZoneBus::loop()!
+    if (state.zones) {
+      state.zones.forEach((z) => { z.moving = false; });
+      let pick = state.zones.find((z) => !z.jammed && (z.effectivePct - z.actualPct) >= 5);
+      if (!pick) pick = state.zones.find((z) => !z.jammed && (z.effectivePct - z.actualPct) <= -5);
+      if (pick) {
+        pick.moving = true;
+        const step = Math.min(50, Math.abs(pick.effectivePct - pick.actualPct));
+        pick.actualPct += pick.effectivePct > pick.actualPct ? step : -step;
+        if (pick.actualPct === pick.effectivePct) pick.moving = false;
+      }
+    }
     render();
-  }, 1500);
+  }, 1200);
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

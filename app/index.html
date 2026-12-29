@@ -138,7 +138,34 @@
       </div>
     </main>
 
-    <!-- TAB 2: WIRELESS BLE ROOM SENSORS -->
+    <!-- TAB 2: MOTORIZED ROOM GRILLES (RS-485 ZONING) -->
+    <main class="tab-panel" id="tab-grilles">
+      <section class="control-card">
+        <div class="card-header-flex">
+          <div>
+            <h2>6 Motorized Room Grilles (RS-485)</h2>
+            <p class="muted">Sequential 1-servo movement · 0.0 mA silent standby · Auto bypass ≥ 200%.</p>
+          </div>
+          <span class="badge-pill" id="totalFlowBadge">600% Flow</span>
+        </div>
+
+        <div class="chip-row" style="margin: 10px 0 6px;">
+          <button class="chip" data-scene="all_open">All Open</button>
+          <button class="chip" data-scene="day_living">Day (Salón + KT)</button>
+          <button class="chip" data-scene="night_beds">Night (Bedrooms)</button>
+          <button class="chip" data-scene="test_guard">Test &lt;200% Guard</button>
+        </div>
+
+        <div class="airflow-alert hidden" id="airflowGuardBanner">
+          <strong>🛡️ Aerodynamic Bypass Active (≥ 200% Min Flow):</strong>
+          <span>Too many grilles closed — automatically relieving pressure through <b>LR · Salón</b> to protect the Mitsubishi blower.</span>
+        </div>
+
+        <div class="zone-list" id="zoneList"></div>
+      </section>
+    </main>
+
+    <!-- TAB 3: WIRELESS BLE ROOM SENSORS -->
     <main class="tab-panel" id="tab-rooms">
       <section class="control-card">
         <div class="card-header-flex">
@@ -227,8 +254,11 @@
       <button class="nav-item active" data-tab="tab-climate">
         <span>🌡️</span><small>Climate</small>
       </button>
+      <button class="nav-item" data-tab="tab-grilles">
+        <span>🪟</span><small>Grilles</small>
+      </button>
       <button class="nav-item" data-tab="tab-rooms">
-        <span>📡</span><small>Rooms</small>
+        <span>📡</span><small>Sensors</small>
       </button>
       <button class="nav-item" data-tab="tab-schedules">
         <span>🕒</span><small>Schedules</small>
