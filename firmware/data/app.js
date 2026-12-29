@@ -40,9 +40,12 @@
       matterPairingCode: ''
     },
     sensors: [
-      { mac: 'A4:C1:38:4F:12:01', alias: 'Living Room', temperatureC: 21.4, humidityPct: 46, batteryPct: 94, rssi: -58, ageSec: 3, simulated: true },
-      { mac: 'A4:C1:38:8B:77:02', alias: 'Kids Bedroom', temperatureC: 20.6, humidityPct: 51, batteryPct: 89, rssi: -67, ageSec: 5, simulated: true },
-      { mac: 'A4:C1:38:91:C3:03', alias: 'Master Bedroom', temperatureC: 21.1, humidityPct: 48, batteryPct: 97, rssi: -64, ageSec: 4, simulated: true }
+      { mac: 'A4:C1:38:4F:12:01', alias: 'LR · Salón', temperatureC: 21.2, humidityPct: 46, batteryPct: 94, rssi: -58, ageSec: 3, simulated: true },
+      { mac: 'A4:C1:38:8B:77:02', alias: 'R1 · Habitación 1', temperatureC: 20.1, humidityPct: 50, batteryPct: 91, rssi: -64, ageSec: 4, simulated: true },
+      { mac: 'A4:C1:38:91:C3:03', alias: 'R4 · Habitación 4', temperatureC: 21.8, humidityPct: 48, batteryPct: 97, rssi: -61, ageSec: 2, simulated: true },
+      { mac: 'A4:C1:38:55:D1:04', alias: 'KT · Cocina', temperatureC: 22.3, humidityPct: 52, batteryPct: 88, rssi: -65, ageSec: 5, simulated: true },
+      { mac: 'A4:C1:38:66:E2:05', alias: 'R3 · Habitación 3', temperatureC: 20.4, humidityPct: 51, batteryPct: 89, rssi: -67, ageSec: 4, simulated: true },
+      { mac: 'A4:C1:38:77:F3:06', alias: 'R2 · Habitación 2', temperatureC: 19.8, humidityPct: 49, batteryPct: 93, rssi: -70, ageSec: 6, simulated: true }
     ],
     schedules: [
       { id: 'morning_warm', label: 'Morning Warm-Up', enabled: false, hour: 7, minute: 15, daysMask: 31, power: true, mode: 'heat', targetTempC: 22.0 },
@@ -50,17 +53,70 @@
       { id: 'night_off', label: 'Night Sleep Eco Off', enabled: false, hour: 23, minute: 0, daysMask: 127, power: false, mode: 'heat', targetTempC: 21.0 }
     ],
     airflowGuardActive: false,
+    autoZoningEnabled: true,
+    hysteresisC: 0.4,
     zones: [
-      { id: 1, code: 'R1', name: 'Habitación 1 (Ramal Dcho · Enfrente)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 580 },
-      { id: 2, code: 'LR', name: 'Salón · Alivio (Final Dcho · 120 Ω)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 640 },
-      { id: 3, code: 'R4', name: 'Habitación 4 (Ramal Izq · Lado Baño)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 610 },
-      { id: 4, code: 'KT', name: 'Cocina (Ramal Izq · Enfrente)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 550 },
-      { id: 5, code: 'R3', name: 'Habitación 3 (Ramal Izq · Lado Baño)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 590 },
-      { id: 6, code: 'R2', name: 'Habitación 2 (Final Izq Fondo · 120 Ω)', requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 620 }
+      { id: 1, code: 'R1', name: 'Habitación 1 (Ramal Dcho · Enfrente)', enabled: true, targetTempC: 21.0, sensorMac: 'A4:C1:38:8B:77:02', roomTempC: 20.1, demanding: true, requestedPct: 75, effectivePct: 75, actualPct: 75, online: true, moving: false, jammed: false, peakCurrentMa: 580 },
+      { id: 2, code: 'LR', name: 'Salón · Alivio (Final Dcho · 120 Ω)', enabled: true, targetTempC: 22.0, sensorMac: 'A4:C1:38:4F:12:01', roomTempC: 21.2, demanding: true, requestedPct: 75, effectivePct: 75, actualPct: 75, online: true, moving: false, jammed: false, peakCurrentMa: 640 },
+      { id: 3, code: 'R4', name: 'Habitación 4 (Ramal Izq · Lado Baño)', enabled: true, targetTempC: 21.0, sensorMac: 'A4:C1:38:91:C3:03', roomTempC: 21.8, demanding: false, requestedPct: 0, effectivePct: 0, actualPct: 0, online: true, moving: false, jammed: false, peakCurrentMa: 610 },
+      { id: 4, code: 'KT', name: 'Cocina (Ramal Izq · Enfrente)', enabled: false, targetTempC: 19.5, sensorMac: 'A4:C1:38:55:D1:04', roomTempC: 22.3, demanding: false, requestedPct: 0, effectivePct: 0, actualPct: 0, online: true, moving: false, jammed: false, peakCurrentMa: 550 },
+      { id: 5, code: 'R3', name: 'Habitación 3 (Ramal Izq · Lado Baño)', enabled: true, targetTempC: 21.0, sensorMac: 'A4:C1:38:66:E2:05', roomTempC: 20.4, demanding: true, requestedPct: 75, effectivePct: 75, actualPct: 75, online: true, moving: false, jammed: false, peakCurrentMa: 590 },
+      { id: 6, code: 'R2', name: 'Habitación 2 (Final Izq Fondo · 120 Ω)', enabled: true, targetTempC: 21.0, sensorMac: 'A4:C1:38:77:F3:06', roomTempC: 19.8, demanding: true, requestedPct: 100, effectivePct: 100, actualPct: 100, online: true, moving: false, jammed: false, peakCurrentMa: 620 }
     ]
   };
 
   const MIN_SAFE_TOTAL_OPEN_PCT = 200;
+
+  function evaluateLocalAutoZoning() {
+    if (!state.zones) return;
+    const isCool = state.mode === 'cool' || state.mode === 'dry';
+    const hyst = Number(state.hysteresisC || 0.4);
+    let maxErr = -999;
+    let leadZone = null;
+
+    state.zones.forEach((z) => {
+      const s = (state.sensors || []).find((x) => x.mac === z.sensorMac);
+      z.roomTempC = s ? s.temperatureC : null;
+      if (!state.autoZoningEnabled) return;
+
+      if (!z.enabled) {
+        z.demanding = false;
+        z.requestedPct = 0;
+        return;
+      }
+      if (z.roomTempC == null) {
+        z.demanding = !!state.power;
+        z.requestedPct = 60;
+        return;
+      }
+      const err = isCool ? (z.roomTempC - z.targetTempC) : (z.targetTempC - z.roomTempC);
+      if (z.demanding) {
+        if (err <= -hyst) z.demanding = false;
+      } else {
+        if (err >= hyst) z.demanding = true;
+      }
+
+      if (!z.demanding) {
+        z.requestedPct = 0;
+      } else {
+        if (err >= 1.0) z.requestedPct = 100;
+        else if (err >= 0.5) z.requestedPct = 75;
+        else if (err >= 0.0) z.requestedPct = 50;
+        else z.requestedPct = 30;
+        if (err > maxErr) {
+          maxErr = err;
+          leadZone = z;
+        }
+      }
+    });
+
+    if (state.autoZoningEnabled && leadZone) {
+      state.remoteTempActive = true;
+      state.remoteTempSource = `Auto Multi-Zona (${leadZone.code})`;
+      state.roomTempC = leadZone.roomTempC;
+    }
+    recomputeLocalAirflowSafety();
+  }
 
   function recomputeLocalAirflowSafety() {
     if (!state.zones) return;
@@ -172,7 +228,7 @@
 
   function sendCommand(patch) {
     // Optimistic local state update (<16ms UI response!) without clobbering state.zones array
-    const { zones: _zPatch, zoneId: _zId, openPct: _zPct, clearJamZoneId: _cId, ...acPatch } = patch;
+    const { zones: _zPatch, zoneId: _zId, openPct: _zPct, clearJamZoneId: _cId, zoneConfig: _zc, ...acPatch } = patch;
     Object.assign(state, acPatch);
     if (patch.activeSensorMac !== undefined) {
       if (patch.activeSensorMac === 'wall_panel') {
@@ -278,6 +334,14 @@
     const list = document.getElementById('zoneList');
     if (!list || !state.zones) return;
 
+    const isAuto = !!state.autoZoningEnabled;
+    document.getElementById('zoningAutoBtn')?.classList.toggle('active', isAuto);
+    document.getElementById('zoningManualBtn')?.classList.toggle('active', !isAuto);
+    document.getElementById('hystPickerWrap')?.classList.toggle('hidden', !isAuto);
+    document.getElementById('manualScenesRow')?.classList.toggle('hidden', isAuto);
+    const hystSel = document.getElementById('hystSelect');
+    if (hystSel) hystSel.value = String(state.hysteresisC ?? 0.4);
+
     const totalOpen = state.zones.reduce((acc, z) => acc + Number(z.actualPct ?? z.effectivePct ?? 0), 0);
     const flowBadge = document.getElementById('totalFlowBadge');
     if (flowBadge) flowBadge.textContent = `${totalOpen}% / 600% Flow`;
@@ -285,37 +349,70 @@
     const banner = document.getElementById('airflowGuardBanner');
     if (banner) banner.classList.toggle('hidden', !state.airflowGuardActive);
 
+    const sensorOpts = (selectedMac) => {
+      let opts = `<option value="">(No BLE Sensor — 60% fallback)</option>`;
+      (state.sensors || []).forEach((s) => {
+        opts += `<option value="${s.mac}" ${s.mac === selectedMac ? 'selected' : ''}>${s.alias} (${Number(s.temperatureC).toFixed(1)}°C)</option>`;
+      });
+      return opts;
+    };
+
     list.innerHTML = state.zones.map((z) => {
       const bypassed = !z.jammed && z.effectivePct > z.requestedPct;
+      const isCool = state.mode === 'cool' || state.mode === 'dry';
       let statusTag = `<span class="zone-status-tag">0.0 mA · Silent</span>`;
       if (z.jammed) {
-        statusTag = `<span class="zone-status-tag jam">⚠️ Jammed (${z.peakCurrentMa || 1720} mA)</span>`;
+        statusTag = `<span class="zone-status-tag jam">⚠️ Jammed (${z.peakCurrentMa || 1780} mA)</span>`;
       } else if (z.moving) {
         statusTag = `<span class="zone-status-tag moving">Moving → ${z.effectivePct}%</span>`;
       } else if (bypassed) {
         statusTag = `<span class="zone-status-tag bypass">🛡️ Relief ${z.effectivePct}% (req ${z.requestedPct}%)</span>`;
+      } else if (isAuto && !z.enabled) {
+        statusTag = `<span class="zone-status-tag" style="opacity:0.65;">⏸️ Zone Off</span>`;
+      } else if (isAuto && z.demanding) {
+        statusTag = `<span class="zone-status-tag moving">${isCool ? '❄️ Cooling' : '🔥 Heating'} (${z.effectivePct}%)</span>`;
+      } else if (isAuto && !z.demanding) {
+        statusTag = `<span class="zone-status-tag">✅ At Target · Closed</span>`;
       }
 
       const simJamBtn = !liveConnected
         ? `<button class="mini-btn" data-sim-jam="${z.id}" title="Simulate stiff grille jam">${z.jammed ? 'Clear Jam' : 'Sim Jam'}</button>`
         : (z.jammed ? `<button class="mini-btn" data-clear-jam="${z.id}">Retry / Clear</button>` : '');
 
+      const roomTempStr = z.roomTempC != null ? `${Number(z.roomTempC).toFixed(1)}°C` : '—';
+
+      const controlsHtml = isAuto
+        ? `<div class="zone-auto-row">
+             <div class="zone-temp-ctrl">
+               <button class="${z.enabled ? 'accent-btn' : 'mini-btn'}" data-zone-en="${z.id}">${z.enabled ? 'ON' : 'OFF'}</button>
+               <span class="zone-temp-now">Now ${roomTempStr}</span>
+               <button class="mini-btn" data-zone-tminus="${z.id}">−0.5</button>
+               <span class="zone-target-pill">${Number(z.targetTempC).toFixed(1)}°C</span>
+               <button class="mini-btn" data-zone-tplus="${z.id}">+0.5</button>
+             </div>
+             <div style="display:flex;align-items:center;gap:6px;">
+               <select class="zone-sensor-select" data-zone-sensor="${z.id}">${sensorOpts(z.sensorMac)}</select>
+               ${simJamBtn}
+             </div>
+           </div>`
+        : `<div class="zone-slider-row">
+             <input class="zone-slider" type="range" min="0" max="100" step="5" value="${z.requestedPct}" data-zone-slider="${z.id}" />
+             ${simJamBtn}
+           </div>`;
+
       return `
-        <div class="zone-card ${z.jammed ? 'jammed' : ''} ${z.moving ? 'moving' : ''}">
+        <div class="zone-card ${z.jammed ? 'jammed' : ''} ${z.moving ? 'moving' : ''} ${isAuto && !z.enabled ? 'off-zone' : ''}">
           <div class="zone-top">
             <div>
               <div class="zone-title">DIP #${z.id} · ${z.code} — ${z.name}</div>
-              <div class="zone-sub">Servo DS3218 · Actual: <b>${z.actualPct}%</b> · Target: <b>${z.effectivePct}%</b></div>
+              <div class="zone-sub">Servo DS3218 · Actual: <b>${z.actualPct}%</b> · Target: <b>${z.effectivePct}%</b>${isAuto ? ` · Band ±${state.hysteresisC}°C` : ''}</div>
             </div>
             <div class="zone-badges">
               ${statusTag}
               <span class="zone-pct">${z.effectivePct}%</span>
             </div>
           </div>
-          <div class="zone-slider-row">
-            <input class="zone-slider" type="range" min="0" max="100" step="5" value="${z.requestedPct}" data-zone-slider="${z.id}" />
-            ${simJamBtn}
-          </div>
+          ${controlsHtml}
         </div>`;
     }).join('');
 
@@ -327,6 +424,50 @@
         if (z) z.requestedPct = pct;
         if (!liveConnected) recomputeLocalAirflowSafety();
         sendCommand({ zoneId: id, openPct: pct });
+      };
+    });
+
+    list.querySelectorAll('[data-zone-en]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = Number(btn.dataset.zoneEn);
+        const z = state.zones.find((x) => x.id === id);
+        if (!z) return;
+        z.enabled = !z.enabled;
+        if (!liveConnected) evaluateLocalAutoZoning();
+        sendCommand({ zoneConfig: { id, enabled: z.enabled } });
+      };
+    });
+
+    list.querySelectorAll('[data-zone-tminus]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = Number(btn.dataset.zoneTminus);
+        const z = state.zones.find((x) => x.id === id);
+        if (!z) return;
+        z.targetTempC = Math.max(MIN_TEMP, +(z.targetTempC - 0.5).toFixed(1));
+        if (!liveConnected) evaluateLocalAutoZoning();
+        sendCommand({ zoneConfig: { id, targetTempC: z.targetTempC } });
+      };
+    });
+
+    list.querySelectorAll('[data-zone-tplus]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = Number(btn.dataset.zoneTplus);
+        const z = state.zones.find((x) => x.id === id);
+        if (!z) return;
+        z.targetTempC = Math.min(30.0, +(z.targetTempC + 0.5).toFixed(1));
+        if (!liveConnected) evaluateLocalAutoZoning();
+        sendCommand({ zoneConfig: { id, targetTempC: z.targetTempC } });
+      };
+    });
+
+    list.querySelectorAll('[data-zone-sensor]').forEach((sel) => {
+      sel.onchange = () => {
+        const id = Number(sel.dataset.zoneSensor);
+        const z = state.zones.find((x) => x.id === id);
+        if (!z) return;
+        z.sensorMac = sel.value;
+        if (!liveConnected) evaluateLocalAutoZoning();
+        sendCommand({ zoneConfig: { id, sensorMac: z.sensorMac } });
       };
     });
 
@@ -345,7 +486,8 @@
           z.actualPct = Math.min(z.actualPct, 35);
           z.peakCurrentMa = 1780;
         }
-        recomputeLocalAirflowSafety();
+        if (state.autoZoningEnabled) evaluateLocalAutoZoning();
+        else recomputeLocalAirflowSafety();
         render();
       };
     });
@@ -519,6 +661,21 @@
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
 
+  document.getElementById('zoningAutoBtn').onclick = () => {
+    state.autoZoningEnabled = true;
+    if (!liveConnected) evaluateLocalAutoZoning();
+    sendCommand({ autoZoningEnabled: true, hysteresisC: state.hysteresisC });
+  };
+  document.getElementById('zoningManualBtn').onclick = () => {
+    state.autoZoningEnabled = false;
+    sendCommand({ autoZoningEnabled: false });
+  };
+  document.getElementById('hystSelect').onchange = (e) => {
+    state.hysteresisC = parseFloat(e.target.value) || 0.4;
+    if (!liveConnected) evaluateLocalAutoZoning();
+    sendCommand({ hysteresisC: state.hysteresisC });
+  };
+
   document.querySelectorAll('[data-scene]').forEach((btn) => {
     btn.onclick = () => {
       const presets = {
@@ -656,8 +813,24 @@
       state.diagnostics.txPackets += 1;
     }
 
-    // Sequential 1-servo-at-a-time open-before-close simulator matching GrilleZoneBus::loop()!
+    // 6-Room Thermal Physics + Auto Multi-Zone Hysteresis + Sequential 1-Servo Simulator!
     if (state.zones) {
+      if (state.power && state.operating) {
+        const dir = (state.mode === 'cool' || state.mode === 'dry') ? -1 : 1;
+        state.zones.forEach((z) => {
+          const s = (state.sensors || []).find((x) => x.mac === z.sensorMac);
+          if (!s) return;
+          if (z.actualPct > 0) {
+            s.temperatureC = +(s.temperatureC + dir * 0.08 * (z.actualPct / 100)).toFixed(2);
+          } else {
+            // Closed grille gently drifts back toward 19.5C (winter) or 26.0C (summer)
+            const amb = dir > 0 ? 19.5 : 26.0;
+            s.temperatureC = +(s.temperatureC + (amb - s.temperatureC) * 0.008).toFixed(2);
+          }
+        });
+      }
+      if (state.autoZoningEnabled) evaluateLocalAutoZoning();
+
       state.zones.forEach((z) => { z.moving = false; });
       let pick = state.zones.find((z) => !z.jammed && (z.effectivePct - z.actualPct) >= 5);
       if (!pick) pick = state.zones.find((z) => !z.jammed && (z.effectivePct - z.actualPct) <= -5);

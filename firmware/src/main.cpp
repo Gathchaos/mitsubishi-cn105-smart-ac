@@ -153,12 +153,19 @@ static String buildFullStateJson() {
     }
 
     doc["airflowGuardActive"] = g_zoneBus.airflowGuardActive();
+    doc["autoZoningEnabled"] = g_zoneBus.autoZoningEnabled();
+    doc["hysteresisC"] = g_zoneBus.hysteresisC();
     JsonArray zArr = doc["zones"].to<JsonArray>();
     for (const auto& z : g_zoneBus.zones()) {
         JsonObject o = zArr.add<JsonObject>();
         o["id"] = z.id;
         o["code"] = z.code;
         o["name"] = z.name;
+        o["enabled"] = z.enabled;
+        o["targetTempC"] = z.targetTempC;
+        o["sensorMac"] = z.sensorMac;
+        if (!isnan(z.roomTempC)) o["roomTempC"] = z.roomTempC;
+        o["demanding"] = z.demanding;
         o["requestedPct"] = z.requestedPct;
         o["effectivePct"] = z.effectivePct;
         o["actualPct"] = z.actualPct;
@@ -340,6 +347,23 @@ static void applyControlJson(JsonVariantConst root) {
         syncRemoteTemperature();
     }
 
+    if (!root["autoZoningEnabled"].isNull() || !root["hysteresisC"].isNull()) {
+        bool en = root["autoZoningEnabled"].isNull() ? g_zoneBus.autoZoningEnabled()
+                                                     : root["autoZoningEnabled"].as<bool>();
+        float hyst = root["hysteresisC"].isNull() ? -1.0f : root["hysteresisC"].as<float>();
+        g_zoneBus.setAutoZoning(en, hyst);
+    }
+    if (root["zoneConfig"].is<JsonObjectConst>()) {
+        JsonObjectConst zc = root["zoneConfig"];
+        if (!zc["id"].isNull()) {
+            g_zoneBus.setZoneConfig(
+                zc["id"].as<uint8_t>(),
+                !zc["enabled"].isNull(), zc["enabled"] | true,
+                !zc["targetTempC"].isNull(), zc["targetTempC"] | 21.5f,
+                !zc["sensorMac"].isNull(), zc["sensorMac"] | String("")
+            );
+        }
+    }
     if (!root["zoneId"].isNull() && !root["openPct"].isNull()) {
         g_zoneBus.setZoneRequestedPct(root["zoneId"].as<uint8_t>(), root["openPct"].as<int>());
     }
@@ -594,11 +618,40 @@ void loop() {
     g_ws.cleanupClients();
     checkSchedules();
 
-    // Keep the selected BLE room temperature synced into CN105 (sends only on change)
+    // Keep BLE room temperatures synced & run Multi-Zone Auto Thermostat every 5 seconds
     static uint32_t s_lastBleTempSyncMs = 0;
     if (millis() - s_lastBleTempSyncMs >= 5000) {
         s_lastBleTempSyncMs = millis();
-        syncRemoteTemperature();
+        const AcState& st = g_ac.state();
+        bool isCool = (st.mode == AcMode::COOL || st.mode == AcMode::DRY);
+        AutoZoneDemandSummary demand = g_zoneBus.evaluateAutoZoning(
+            st.power, isCool,
+            [&](const String& mac, float& outT) -> bool {
+                const BleRoomSensor* s = g_bleRooms.findByMac(mac);
+                if (!s) return false;
+                if (s->simulated && !st.simulationMode) return false;
+                if (!s->simulated && (millis() - s->lastSeenMs > 300000UL)) return false;
+                outT = s->temperatureC;
+                return true;
+            });
+
+        if (demand.active) {
+            if (demand.anyDemand && !isnan(demand.leadRoomTempC)) {
+                g_ac.setRemoteRoomTemperature(demand.leadRoomTempC, "Auto Multi-Zona");
+                if (fabsf(demand.leadTargetTempC - st.targetTempC) >= 0.49f && st.power) {
+                    AcControlCommand acCmd;
+                    acCmd.hasTargetTemp = true;
+                    acCmd.targetTempC = demand.leadTargetTempC;
+                    g_ac.applyCommand(acCmd);
+                }
+            } else if (st.power) {
+                // All active rooms satisfied (+ hysteresis): let Mitsubishi Inverter idle smoothly
+                float idleTemp = isCool ? (st.targetTempC - 1.5f) : (st.targetTempC + 1.5f);
+                g_ac.setRemoteRoomTemperature(idleTemp, "Todas en Consigna");
+            }
+        } else {
+            syncRemoteTemperature();
+        }
     }
 
     // Periodic WebSocket telemetry push every 2s (also refreshes the /api/state cache)

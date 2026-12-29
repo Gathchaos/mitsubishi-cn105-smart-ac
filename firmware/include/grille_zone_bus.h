@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <array>
+#include <functional>
 
 // 6 Motorized Room Grilles matching house duct topology:
 //   Right trunk: AC -> [1: R1] -> [2: LR (120R END)]
@@ -16,7 +17,16 @@ struct GrilleZoneState {
     uint8_t id = 1;               // DIP switch ID 1..6
     const char* code = "R1";      // Short duct code
     const char* name = "Room 1";
-    uint8_t requestedPct = 100;   // What the user requested (0..100%)
+
+    // Auto Multi-Zone Thermostat settings (persisted in NVS)
+    bool enabled = true;          // Room active in Auto Multi-Zone mode
+    float targetTempC = 21.5f;    // Independent room setpoint (16.0..30.0 C)
+    String sensorMac = "";        // Paired BLE thermometer MAC (empty = follow master/fallback)
+    float roomTempC = NAN;        // Latest reading from paired BLE sensor
+    bool demanding = false;       // Hysteresis latch state (true = calling for heat/cool)
+
+    // Damper actuator state
+    uint8_t requestedPct = 100;   // Desired opening before airflow guard (0..100%)
     uint8_t effectivePct = 100;   // After aerodynamic minimum-airflow guard (0..100%)
     uint8_t actualPct = 100;      // Reported back by the grille node (0..100%)
     bool online = false;          // True when RS-485 node answers polls
@@ -27,6 +37,15 @@ struct GrilleZoneState {
     uint32_t lastSeenMs = 0;
 };
 
+struct AutoZoneDemandSummary {
+    bool active = false;          // True when autoZoningEnabled && at least one zone has a sensor
+    bool anyDemand = false;       // True when >= 1 enabled zone is calling for heat/cool
+    uint8_t demandingZones = 0;
+    float maxErrorC = 0.0f;       // Largest positive (target - room) in Heat or (room - target) in Cool
+    float leadRoomTempC = NAN;    // Temperature of the hungriest room
+    float leadTargetTempC = 22.0f;
+};
+
 class GrilleZoneBus {
 public:
     void begin(HardwareSerial& serial, int rxPin, int txPin, int dirPin);
@@ -34,10 +53,21 @@ public:
 
     const std::array<GrilleZoneState, kZoneCount>& zones() const { return _zones; }
     bool airflowGuardActive() const { return _airflowGuardActive; }
+    bool autoZoningEnabled() const { return _autoZoningEnabled; }
+    float hysteresisC() const { return _hysteresisC; }
 
-    // Set requested opening (0..100%) for zone id 1..6; recalculates bypass guard immediately
+    void setAutoZoning(bool enabled, float hysteresisC = -1.0f);
     bool setZoneRequestedPct(uint8_t zoneId, int pct);
+    bool setZoneConfig(uint8_t zoneId, bool hasEnabled, bool enabled,
+                       bool hasTarget, float targetTempC,
+                       bool hasSensorMac, const String& sensorMac);
     bool clearZoneJam(uint8_t zoneId);
+
+    // Evaluates proportional + hysteresis opening for all 6 zones and returns master AC demand.
+    // sensorLookup(mac, outTempC) returns true if a fresh (<5 min) BLE reading exists.
+    AutoZoneDemandSummary evaluateAutoZoning(
+        bool acPower, bool isCooling,
+        const std::function<bool(const String&, float&)>& sensorLookup);
 
     static uint8_t crc8(const uint8_t* data, size_t len);
 
@@ -46,6 +76,8 @@ private:
     int _dirPin = -1;
     std::array<GrilleZoneState, kZoneCount> _zones;
     bool _airflowGuardActive = false;
+    bool _autoZoningEnabled = false;
+    float _hysteresisC = 0.4f;
 
     // Sequential 1-at-a-time movement & polling state machine
     uint8_t _pollIdx = 0;
@@ -57,6 +89,8 @@ private:
     uint8_t _rxBuf[16];
     size_t _rxLen = 0;
 
+    void loadConfigFromNvs();
+    void saveConfigToNvs();
     void recomputeAirflowSafety();
     void sendFrame(uint8_t nodeId, uint8_t cmd, uint8_t argPct);
     void drainRx();
