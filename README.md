@@ -2,6 +2,8 @@
 
 Complete open-hardware + dual-ESP32 firmware + installable Progressive Web App (PWA) to locally control a ducted **Mitsubishi Electric** heat-pump AC via its internal **`CN105`** UART port (`2400 baud, 8E1`) **and** dynamically zone all **6 room supply grilles** (`R1, LR, R4, KT, R3, R2`) over a linear 4-wire `12 V + RS-485` daisy-chain bus.
 
+- **Full Spanish Engineering Dossier & Pin-to-Pin Wire Layout (6-page A4 PDF):** [`docs/RESUMEN_PROYECTO_AC_ZONIFICACION.pdf`](docs/RESUMEN_PROYECTO_AC_ZONIFICACION.pdf)
+
 ---
 
 ## System Architecture & Repository Layout
