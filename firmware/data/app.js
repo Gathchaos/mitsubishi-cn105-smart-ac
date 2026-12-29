@@ -495,23 +495,45 @@
 
   function renderSensors() {
     const list = document.getElementById('sensorList');
-    const wallSelected = !state.remoteTempActive || state.activeSensorMac === 'wall_panel';
+    const roomsTab = document.getElementById('tab-rooms');
+    const hdrTitle = roomsTab?.querySelector('h2');
+    const hdrSub = roomsTab?.querySelector('.muted');
+    const isAuto = !!state.autoZoningEnabled;
+
+    if (hdrTitle && hdrSub) {
+      if (isAuto) {
+        hdrTitle.textContent = 'BLE Room Thermometers (All Active in Auto Multi-Zone)';
+        hdrSub.textContent = 'Every paired sensor controls its own room grille simultaneously; the ESP32-S3 automatically feeds the hungriest room to Mitsubishi CN105.';
+      } else {
+        hdrTitle.textContent = 'Active Temperature Reference (Manual Mode)';
+        hdrSub.textContent = 'In Manual mode (or Phase 1 without motorized grilles), pick the single sensor that drives the Mitsubishi indoor unit via CN105.';
+      }
+    }
+
+    const wallSelected = !isAuto && (!state.remoteTempActive || state.activeSensorMac === 'wall_panel');
     let html = `
       <div class="sensor-item ${wallSelected ? 'selected' : ''}">
         <div class="sensor-meta">
           <h3>Wall Remote (PAC-YT52CRA)</h3>
-          <p>Wired 2-Wire MA Bus · Built-in NTC Thermistor</p>
+          <p>Wired 2-Wire MA Bus · Built-in NTC Thermistor${isAuto ? ' · Automatic backup if BLE fails' : ''}</p>
         </div>
         <div style="display:flex;align-items:center;gap:12px;">
           <div class="sensor-temp-big">${Number(state.acInternalTempC).toFixed(1)}°C</div>
-          <button class="${wallSelected ? 'accent-btn' : 'mini-btn'}" data-select-mac="wall_panel">
-            ${wallSelected ? 'Active' : 'Use'}
-          </button>
+          ${isAuto
+            ? `<span class="zone-status-tag">Backup</span>`
+            : `<button class="${wallSelected ? 'accent-btn' : 'mini-btn'}" data-select-mac="wall_panel">${wallSelected ? 'Active' : 'Use'}</button>`}
         </div>
       </div>`;
 
     (state.sensors || []).forEach((s) => {
-      const sel = state.remoteTempActive && state.activeSensorMac === s.mac;
+      const assignedZone = (state.zones || []).find((z) => z.sensorMac === s.mac);
+      const sel = isAuto ? !!assignedZone : (state.remoteTempActive && state.activeSensorMac === s.mac);
+      const rightCtrl = isAuto
+        ? (assignedZone
+            ? `<span class="zone-status-tag ${assignedZone.enabled ? 'moving' : ''}">🔗 ${assignedZone.code} (${assignedZone.enabled ? `→ ${Number(assignedZone.targetTempC).toFixed(1)}°C` : 'OFF'})</span>`
+            : `<span class="zone-status-tag" style="opacity:0.65;">Unassigned</span>`)
+        : `<button class="${sel ? 'accent-btn' : 'mini-btn'}" data-select-mac="${s.mac}">${sel ? 'Active' : 'Use'}</button>`;
+
       html += `
         <div class="sensor-item ${sel ? 'selected' : ''}">
           <div class="sensor-meta">
@@ -521,9 +543,7 @@
           <div style="display:flex;align-items:center;gap:8px;">
             <div class="sensor-temp-big">${Number(s.temperatureC).toFixed(1)}°C</div>
             <button class="mini-btn" data-rename-mac="${s.mac}" data-alias="${s.alias}">✎</button>
-            <button class="${sel ? 'accent-btn' : 'mini-btn'}" data-select-mac="${s.mac}">
-              ${sel ? 'Active' : 'Use'}
-            </button>
+            ${rightCtrl}
           </div>
         </div>`;
     });

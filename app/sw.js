@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mitsubishi-cn105-pwa-v4';
+const CACHE_NAME = 'mitsubishi-cn105-pwa-v5';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
