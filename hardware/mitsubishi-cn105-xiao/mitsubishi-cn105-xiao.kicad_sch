@@ -4882,7 +4882,7 @@
     (property "Reference" "R10" (at 291.14 161.29 0) (effects (font (size 1.27 1.27))))
     (property "Value" "120R" (at 291.14 163.83 0) (effects (font (size 1.27 1.27))))
     (property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 294.64 162.56 0) (effects (font (size 1.27 1.27)) (hide yes)))
-    (property "LCSC" "C23193" (at 294.64 162.56 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "LCSC" "C22787" (at 294.64 162.56 0) (effects (font (size 1.27 1.27)) (hide yes)))
     (pin "1" (uuid "5e23d6d6-223d-5599-8899-5d3b7d3ec3c2"))
     (pin "2" (uuid "b14992c0-c704-5d60-b116-828055a9aa11"))
     (instances
@@ -4906,7 +4906,7 @@
     (property "Reference" "D5" (at 320.04 151.13 0) (effects (font (size 1.27 1.27))))
     (property "Value" "SM712" (at 320.04 153.67 0) (effects (font (size 1.27 1.27))))
     (property "Footprint" "Package_TO_SOT_SMD:SOT-23" (at 320.04 157.48 0) (effects (font (size 1.27 1.27)) (hide yes)))
-    (property "LCSC" "C404012" (at 320.04 157.48 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "LCSC" "C521963" (at 320.04 157.48 0) (effects (font (size 1.27 1.27)) (hide yes)))
     (pin "1" (uuid "7b490e4d-578e-57b4-b50b-9876fb0d5b0f"))
     (pin "2" (uuid "59a65e5c-5dbe-5d01-a6b5-13c7276b2e8b"))
     (pin "3" (uuid "9b7d1832-2266-5f47-ac04-bcfa9b4c8a3c"))

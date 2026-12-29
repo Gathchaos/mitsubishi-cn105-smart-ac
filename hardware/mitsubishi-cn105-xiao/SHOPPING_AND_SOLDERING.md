@@ -7,7 +7,7 @@ This `58 × 54 mm` 2-layer ceiling master PCB controls your **Mitsubishi Electri
 ## 1. JLCPCB Upload Files (`production/`)
 - **Gerbers:** `mitsubishi-cn105-xiao-gerbers-jlcpcb.zip` (`2 Layers`, `58 × 54 mm`, `1.6 mm`, **`LeadFree HASL`**)
 - **PCB Assembly:** **ON** → **Economic** → **Top Side** → **Qty 5**
-- **BOM:** `mitsubishi-cn105-xiao-jlcpcb-bom.csv` (**10 rows: 9 JLCPCB Basic reels (`SP3485EN` `C8963` is Basic!) + only 1 Extended reel (`SM712` `C404012` RS-485 TVS)**, ~\$19–\$20 total for 5 assembled boards!)
+- **BOM:** `mitsubishi-cn105-xiao-jlcpcb-bom.csv` (**10 rows: 9 JLCPCB Basic reels (`SP3485EN` `C8963` is Basic!) + only 1 Extended reel (`SM712` `C521963` RS-485 TVS)**, ~\$17–\$18 total for 5 assembled boards!)
 - **CPL:** `mitsubishi-cn105-xiao-jlcpcb-cpl.csv` (origin-aligned 1:1 with Gerbers)
 
 ---
