@@ -141,7 +141,8 @@ AutoZoneDemandSummary GrilleZoneBus::evaluateAutoZoning(
         }
 
         if (!z.demanding) {
-            z.requestedPct = 0;
+            // Cracked-vent floor (20%) for PEAD-SM100JA 10 kW: avoids duct whistle & static spikes
+            z.requestedPct = static_cast<uint8_t>(kMinSatisfiedFloorPct);
         } else {
             // Proportional damper opening so room glides gently into target without overshoot
             if (err >= 1.0f)      z.requestedPct = 100;
@@ -160,6 +161,14 @@ AutoZoneDemandSummary GrilleZoneBus::evaluateAutoZoning(
     }
 
     recomputeAirflowSafety();
+    return sum;
+}
+
+int GrilleZoneBus::totalEffectiveOpenPct() const {
+    int sum = 0;
+    for (size_t i = 0; i < kZoneCount; ++i) {
+        sum += _zones[i].jammed ? _zones[i].actualPct : _zones[i].effectivePct;
+    }
     return sum;
 }
 

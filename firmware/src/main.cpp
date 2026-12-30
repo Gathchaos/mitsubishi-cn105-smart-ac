@@ -673,6 +673,15 @@ void loop() {
                     s_virtualTempC,
                     demand.anyDemand ? "Auto Multi-Zona (0x07)" : "Todas en Consigna (0x07)");
             }
+            // PEAD-SM100JA (10 kW) airflow protection without barometric bypass:
+            // Whenever grilles are throttled (< 450% of 600%), keep blower at LOW (1440 m3/h).
+            if (st.power && g_zoneBus.totalEffectiveOpenPct() < 450 &&
+                st.fan != AcFan::LOW_1 && st.fan != AcFan::QUIET) {
+                AcControlCommand fanCmd;
+                fanCmd.hasFan = true;
+                fanCmd.fan = AcFan::LOW_1;
+                g_ac.applyCommand(fanCmd);
+            }
         } else {
             s_virtualInit = false;
             syncRemoteTemperature();

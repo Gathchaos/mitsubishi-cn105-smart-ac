@@ -9,9 +9,12 @@
 static constexpr size_t kZoneCount = 6;
 static constexpr uint32_t kRs485Baud = 38400;
 
-// Minimum total open percentage across the 6 grilles (out of 600% max) enforced in
-// firmware so the Mitsubishi ducted blower never suffers excessive static pressure.
-static constexpr int kMinSafeTotalOpenPct = 200;
+// Sized for Mitsubishi MGPEZ-100VJA-C52 (PEAD-SM100JA 10 kW, 1440 m3/h LOW airflow,
+// 4.0 kW min cooling / 2.8 kW min heating) WITHOUT a barometric bypass damper:
+//   - Keep >= 300% total open (>= 50% of 6-grille capacity) at all times.
+//   - Keep satisfied enabled rooms cracked at 20% instead of hard 0% to eliminate duct whistle.
+static constexpr int kMinSafeTotalOpenPct  = 300;
+static constexpr int kMinSatisfiedFloorPct = 20;
 
 struct GrilleZoneState {
     uint8_t id = 1;               // DIP switch ID 1..6
@@ -53,6 +56,7 @@ public:
 
     const std::array<GrilleZoneState, kZoneCount>& zones() const { return _zones; }
     bool airflowGuardActive() const { return _airflowGuardActive; }
+    int  totalEffectiveOpenPct() const;
     bool autoZoningEnabled() const { return _autoZoningEnabled; }
     float hysteresisC() const { return _hysteresisC; }
 

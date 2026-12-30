@@ -65,7 +65,8 @@
     ]
   };
 
-  const MIN_SAFE_TOTAL_OPEN_PCT = 200;
+  const MIN_SAFE_TOTAL_OPEN_PCT = 300;  // PEAD-SM100JA (10 kW, 1440 m3/h LOW) without barometric bypass
+  const MIN_SATISFIED_FLOOR_PCT = 20;   // Cracked-vent floor avoids duct whistle & static spikes
   let localVirtualTempC = null;
 
   function evaluateLocalAutoZoning() {
@@ -98,7 +99,7 @@
       }
 
       if (!z.demanding) {
-        z.requestedPct = 0;
+        z.requestedPct = MIN_SATISFIED_FLOOR_PCT;
       } else {
         if (err >= 1.0) z.requestedPct = 100;
         else if (err >= 0.5) z.requestedPct = 75;
@@ -396,7 +397,7 @@
       } else if (isAuto && z.demanding) {
         statusTag = `<span class="zone-status-tag moving">${isCool ? '❄️ Cooling' : '🔥 Heating'} (${z.effectivePct}%)</span>`;
       } else if (isAuto && !z.demanding) {
-        statusTag = `<span class="zone-status-tag">✅ At Target · Closed</span>`;
+        statusTag = `<span class="zone-status-tag">✅ At Target · ${z.effectivePct}% Floor</span>`;
       }
 
       const simJamBtn = !liveConnected

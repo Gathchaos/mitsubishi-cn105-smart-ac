@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <esp_task_wdt.h>
 
 // =============================================================================
 // Exact Pinout Matching hardware/mitsubishi-grille-node/mitsubishi-grille-node.kicad_sch
@@ -45,6 +46,9 @@ static uint16_t g_peakMa       = 0;
 static uint32_t g_lastStepMs   = 0;
 static uint32_t g_reachedAtMs  = 0;
 static uint32_t g_overCurrSinceMs = 0;
+static bool     g_seenMasterBus   = false;
+static uint32_t g_lastMasterRxMs  = 0;
+static constexpr uint32_t kMasterFailSafeMs = 90000UL;  // Open to 100% if RS-485 master silent >90s
 
 static uint8_t  g_rxBuf[16];
 static size_t   g_rxLen = 0;
@@ -195,6 +199,8 @@ static void pollRs485Bus() {
             g_rxBuf[g_rxLen++] = b;
             if (g_rxLen == 8) {
                 if (g_rxBuf[7] == crc8(g_rxBuf, 7)) {
+                    g_seenMasterBus = true;
+                    g_lastMasterRxMs = millis();
                     g_nodeId = readDipNodeId();
                     if (g_rxBuf[2] == g_nodeId) {
                         uint8_t cmd = g_rxBuf[3];
@@ -233,11 +239,29 @@ void setup() {
     Serial1.begin(kRs485Baud, SERIAL_8N1, PIN_RS485_RX, PIN_RS485_TX);
 
     g_nodeId = readDipNodeId();
+
+    // Hardware Task Watchdog (8s): if the ESP32-C3 itself ever hangs, silicon reboots it
+    // cleanly back to default 100% open state.
+    esp_task_wdt_config_t wdtCfg = {
+        .timeout_ms = 8000,
+        .idle_core_mask = 0,
+        .trigger_panic = true,
+    };
+    esp_task_wdt_reconfigure(&wdtCfg);
+    esp_task_wdt_add(nullptr);
 }
 
 void loop() {
+    esp_task_wdt_reset();
     pollRs485Bus();
     servoStepLoop();
+
+    // Loss-of-Master RS-485 Fail-Safe: if the ceiling master stops talking for > 90 s,
+    // automatically drive the grille to 100% open so the 10 kW PEAD-SM100JA is never choked.
+    if (g_seenMasterBus && !g_jammed && g_targetPct < 100 &&
+        (millis() - g_lastMasterRxMs) > kMasterFailSafeMs) {
+        commandMoveTo(100);
+    }
 
     // Physical Ladder TEST Button (SW2): cycles 0% -> 50% -> 100% on site!
     static bool s_wasPressed = false;
