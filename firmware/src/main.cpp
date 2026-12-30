@@ -635,21 +635,46 @@ void loop() {
                 return true;
             });
 
+        // Pure Virtual Temperature Injection (CN105 0x07 RAM-only) + Slew-Rate Limiter:
+        // Never overwrites the living-room wall panel's target setpoint (avoids EEPROM wear
+        // and display jumping), and ramps virtual temp at max 0.5 C / 25 s so the Mitsubishi
+        // Inverter's native PI compressor loop modulates smoothly without overshoot.
+        static bool     s_virtualInit       = false;
+        static float    s_virtualTempC      = 21.0f;
+        static uint32_t s_lastVirtualStepMs = 0;
+        static constexpr uint32_t kVirtualSlewIntervalMs = 25000UL;
+        static constexpr float    kVirtualMaxStepC       = 0.5f;
+
         if (demand.active) {
+            float desiredVirtualC;
             if (demand.anyDemand && !isnan(demand.leadRoomTempC)) {
-                g_ac.setRemoteRoomTemperature(demand.leadRoomTempC, "Auto Multi-Zona");
-                if (fabsf(demand.leadTargetTempC - st.targetTempC) >= 0.49f && st.power) {
-                    AcControlCommand acCmd;
-                    acCmd.hasTargetTemp = true;
-                    acCmd.targetTempC = demand.leadTargetTempC;
-                    g_ac.applyCommand(acCmd);
-                }
-            } else if (st.power) {
-                // All active rooms satisfied (+ hysteresis): let Mitsubishi Inverter idle smoothly
-                float idleTemp = isCool ? (st.targetTempC - 1.5f) : (st.targetTempC + 1.5f);
-                g_ac.setRemoteRoomTemperature(idleTemp, "Todas en Consigna");
+                float clampedErr = constrain(demand.maxErrorC, 0.0f, 6.0f);
+                desiredVirtualC = isCool ? (st.targetTempC + clampedErr) : (st.targetTempC - clampedErr);
+            } else {
+                // All active rooms satisfied (+ hysteresis): glide smoothly into inverter idle band
+                desiredVirtualC = isCool ? (st.targetTempC - 1.5f) : (st.targetTempC + 1.5f);
+            }
+            desiredVirtualC = roundf(constrain(desiredVirtualC, 10.0f, 38.0f) * 2.0f) * 0.5f;
+
+            uint32_t nowMs = millis();
+            if (!s_virtualInit) {
+                s_virtualTempC = desiredVirtualC;
+                s_virtualInit = true;
+                s_lastVirtualStepMs = nowMs;
+            } else if (fabsf(desiredVirtualC - s_virtualTempC) >= 0.49f &&
+                       (nowMs - s_lastVirtualStepMs) >= kVirtualSlewIntervalMs) {
+                s_virtualTempC += (desiredVirtualC > s_virtualTempC) ? kVirtualMaxStepC : -kVirtualMaxStepC;
+                s_virtualTempC = roundf(s_virtualTempC * 2.0f) * 0.5f;
+                s_lastVirtualStepMs = nowMs;
+            }
+
+            if (st.power || demand.anyDemand) {
+                g_ac.setRemoteRoomTemperature(
+                    s_virtualTempC,
+                    demand.anyDemand ? "Auto Multi-Zona (0x07)" : "Todas en Consigna (0x07)");
             }
         } else {
+            s_virtualInit = false;
             syncRemoteTemperature();
         }
     }

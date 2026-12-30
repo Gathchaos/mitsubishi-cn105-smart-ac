@@ -66,6 +66,7 @@
   };
 
   const MIN_SAFE_TOTAL_OPEN_PCT = 200;
+  let localVirtualTempC = null;
 
   function evaluateLocalAutoZoning() {
     if (!state.zones) return;
@@ -110,10 +111,33 @@
       }
     });
 
-    if (state.autoZoningEnabled && leadZone) {
+    if (state.autoZoningEnabled) {
+      // Pure Virtual Temperature Injection (CN105 0x07 RAM-only) + 0.5 C slew-rate limiter:
+      // Leaves state.targetTempC (wall setpoint) untouched and feeds exact ΔT to Mitsubishi PI.
+      const baseTarget = Number(state.targetTempC || 21.0);
+      let desiredVirtual;
+      if (leadZone) {
+        const clampedErr = Math.max(0, Math.min(6.0, maxErr));
+        desiredVirtual = isCool ? (baseTarget + clampedErr) : (baseTarget - clampedErr);
+      } else {
+        desiredVirtual = isCool ? (baseTarget - 1.5) : (baseTarget + 1.5);
+      }
+      desiredVirtual = Math.round(Math.max(10.0, Math.min(38.0, desiredVirtual)) * 2) / 2;
+
+      if (localVirtualTempC == null) {
+        localVirtualTempC = desiredVirtual;
+      } else if (Math.abs(desiredVirtual - localVirtualTempC) >= 0.49) {
+        localVirtualTempC += desiredVirtual > localVirtualTempC ? 0.5 : -0.5;
+        localVirtualTempC = Math.round(localVirtualTempC * 2) / 2;
+      }
+
       state.remoteTempActive = true;
-      state.remoteTempSource = `Auto Multi-Zona (${leadZone.code})`;
-      state.roomTempC = leadZone.roomTempC;
+      state.roomTempC = localVirtualTempC;
+      state.remoteTempSource = leadZone
+        ? `Auto 0x07 Virtual · Lead ${leadZone.code} (ΔT ${maxErr >= 0 ? '+' : ''}${maxErr.toFixed(1)}°C)`
+        : 'Todas en Consigna · 0x07 Idle';
+    } else {
+      localVirtualTempC = null;
     }
     recomputeLocalAirflowSafety();
   }
